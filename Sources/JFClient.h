@@ -17,6 +17,7 @@ typedef void (^JFItemsCompletion)(NSArray *items, BOOL hasMore, NSError *error);
 - (instancetype)initWithServer:(NSURL *)server deviceID:(NSString *)deviceID;
 - (void)signInAs:(NSString *)username password:(NSString *)password completion:(void (^)(NSError *error))completion;
 - (void)loadItemsOfType:(NSString *)type parent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion;
+- (void)loadShuffleItemsForParent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion;
 - (NSURLSessionDataTask *)loadArtworkForItem:(NSDictionary *)item size:(NSUInteger)size completion:(void (^)(UIImage *image))completion;
 - (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 details:(NSString **)details;
 @end

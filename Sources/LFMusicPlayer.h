@@ -17,6 +17,7 @@ typedef NS_ENUM(NSUInteger, LFRepeatMode) {
 @property (nonatomic, copy) void (^onError)(NSString *message);
 @property (nonatomic, readonly) NSDictionary *track;
 @property (nonatomic, readonly) NSString *playbackDetails;
+@property (nonatomic, copy) NSString *shufflePreparationStatus;
 @property (nonatomic, readonly) BOOL playing;
 @property (nonatomic, readonly, getter=isShuffled) BOOL shuffled;
 @property (nonatomic, readonly) LFRepeatMode repeatMode;

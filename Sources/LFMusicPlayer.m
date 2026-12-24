@@ -115,6 +115,12 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     return self.player.currentItem.status == AVPlayerItemStatusReadyToPlay ? self.streamDetails : nil;
 }
 
+- (void)setShufflePreparationStatus:(NSString *)status {
+    if (_shufflePreparationStatus == status || [_shufflePreparationStatus isEqualToString:status]) return;
+    _shufflePreparationStatus = [status copy];
+    if (self.onChange) self.onChange();
+}
+
 - (BOOL)playing { return self.requestedPlayback; }
 - (BOOL)hasPrevious {
     return self.track && (self.index > 0 || (self.repeatMode == LFRepeatAll && self.queue.count > 1));

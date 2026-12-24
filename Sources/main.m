@@ -462,9 +462,11 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (void)updateTrack {
     if (!self.isViewLoaded) return;
     NSDictionary *track = _player.track;
-    _titleLabel.text = track ? (JFString(track[@"Name"]) ?: @"Untitled") : @"Nothing is playing";
+    NSString *progress = _player.shufflePreparationStatus;
+    _titleLabel.text = track ? (JFString(track[@"Name"]) ?: @"Untitled") :
+        (progress.length ? @"Preparing shuffle…" : @"Nothing is playing");
     _artist.text = TrackArtist(track);
-    _album.text = JFString(track[@"Album"]);
+    _album.text = progress ?: JFString(track[@"Album"]);
     _streamInfo.text = _player.playbackDetails;
     [_art showItem:track client:_client size:656];
     [_toggle setTitle:_player.playing ? @"Pause" : @"Play" forState:UIControlStateNormal];
@@ -607,12 +609,15 @@ static NSString *ItemDuration(NSDictionary *item) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    [self cancelShuffle];
+    if (self.isMovingFromParentViewController) [self cancelShuffle];
 }
 
 - (BOOL)showingAlbums { return !_album && _categories.selectedSegmentIndex == 0; }
 - (void)showPlayer { if (self.onShowPlayer) self.onShowPlayer(); }
-- (void)signOut { if (self.onSignOut) self.onSignOut(); }
+- (void)signOut {
+    [self cancelShuffle];
+    if (self.onSignOut) self.onSignOut();
+}
 - (BOOL)usesPanel { return _player.track != nil && CGRectGetWidth(self.view.bounds) >= 900; }
 
 - (void)viewDidLayoutSubviews {
@@ -641,9 +646,13 @@ static NSString *ItemDuration(NSDictionary *item) {
     CGFloat summaryReserve = _album ? buttonWidth + 8 : 0;
     _summary.frame = CGRectMake(titleX, _album ? 58 : 41, MAX(0, lane - pad - titleX - summaryReserve), 20);
     _categories.frame = CGRectMake(MAX(pad, lane - pad - 184), 48, MIN(184, usable), 35);
+    if (!_album && width < 420 && _player.shufflePreparationStatus.length) {
+        _summary.frame = CGRectMake(pad, 42, usable, 18);
+        top = 104;
+    }
     if (!_album && width < 420) {
-        _categories.frame = CGRectMake(pad, 47, usable, 35);
-        _summary.hidden = YES;
+        _categories.frame = CGRectMake(pad, _player.shufflePreparationStatus.length ? 63 : 47, usable, 35);
+        _summary.hidden = !_player.shufflePreparationStatus.length;
     } else {
         _summary.hidden = NO;
         if (!_album) _summary.frame = CGRectMake(titleX, 55, MAX(0, usable - 196), 20);
@@ -667,6 +676,11 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (void)updatePlayer {
     if (!self.isViewLoaded) return;
     NSDictionary *track = _player.track;
+    NSString *progress = _player.shufflePreparationStatus;
+    if (progress.length && ![_summary.text isEqualToString:progress]) {
+        _summary.text = progress;
+        [self.view setNeedsLayout];
+    }
     [_miniTitle setTitle:JFString(track[@"Name"]) ?: @"Now Playing" forState:UIControlStateNormal];
     [_miniToggle setTitle:_player.playing ? @"Pause" : @"Play" forState:UIControlStateNormal];
     _miniNext.enabled = _player.hasNext;
@@ -694,6 +708,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _shuffleTracks = [NSMutableArray new];
     _shuffleIDs = [NSMutableSet new];
     [_shuffleAll setTitle:@"Cancel Shuffle" forState:UIControlStateNormal];
+    _player.shufflePreparationStatus = @"Loading tracks…";
     _shuffleAll.accessibilityValue = @"Loading tracks";
     [self loadShufflePage:0 version:++_shuffleVersion];
 }
@@ -705,17 +720,20 @@ static NSString *ItemDuration(NSDictionary *item) {
     _shuffleIDs = nil;
     [_shuffleAll setTitle:_album ? @"Shuffle Album" : @"Shuffle All" forState:UIControlStateNormal];
     _shuffleAll.accessibilityValue = nil;
+    _player.shufflePreparationStatus = nil;
+    _summary.text = _album ? TrackArtist(_album) : @"Jellyfin library";
+    [self.view setNeedsLayout];
 }
 
 - (void)loadShufflePage:(NSUInteger)offset version:(NSUInteger)version {
     __weak LibraryController *weakSelf = self;
-    [_client loadItemsOfType:@"Audio" parent:JFString(_album[@"Id"]) offset:offset
+    [_client loadShuffleItemsForParent:JFString(_album[@"Id"]) offset:offset
         completion:^(NSArray *items, BOOL hasMore, NSError *error) {
         LibraryController *controller = weakSelf;
         if (!controller || version != controller->_shuffleVersion) return;
         if (error) {
             [controller cancelShuffle];
-            ShowError(controller, @"Couldn’t shuffle", error.localizedDescription);
+            ShowError(controller.navigationController.topViewController, @"Couldn’t shuffle", error.localizedDescription);
             return;
         }
 
@@ -739,16 +757,19 @@ static NSString *ItemDuration(NSDictionary *item) {
             }
             [controller->_shuffleTracks addObject:track];
         }
+        NSUInteger count = controller->_shuffleTracks.count;
         if (hasMore && items.count) {
+            controller->_player.shufflePreparationStatus = [NSString stringWithFormat:@"Loading tracks… %lu found", (unsigned long)count];
             [controller loadShufflePage:offset + items.count version:version];
             return;
         }
 
-        if (!controller->_shuffleTracks.count) {
+        if (!count) {
             [controller cancelShuffle];
-            ShowError(controller, @"No tracks to shuffle", @"Jellyfin returned no tracks in this library.");
+            ShowError(controller.navigationController.topViewController, @"No tracks to shuffle", @"Jellyfin returned no tracks in this library.");
             return;
         }
+        controller->_player.shufflePreparationStatus = [NSString stringWithFormat:@"Shuffling %lu tracks…", (unsigned long)count];
         [controller->_player prepareShuffledTracks:controller->_shuffleTracks startIf:^BOOL {
             LibraryController *current = weakSelf;
             if (!current || version != current->_shuffleVersion) return NO;
@@ -764,7 +785,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _loading = NO;
     [_items removeAllObjects];
     _heading.text = _album ? (JFString(_album[@"Name"]) ?: @"Album") : (self.showingAlbums ? @"Albums" : @"Tracks");
-    _summary.text = _album ? TrackArtist(_album) : @"Jellyfin library";
+    _summary.text = _player.shufflePreparationStatus ?: (_album ? TrackArtist(_album) : @"Jellyfin library");
     [_collection setContentOffset:CGPointZero];
     [_layout invalidateLayout];
     [_collection reloadData];
@@ -792,7 +813,7 @@ static NSString *ItemDuration(NSDictionary *item) {
         self->_hasMore = hasMore;
         [self->_items addObjectsFromArray:items];
         [self->_footer setTitle:@"Load More" forState:UIControlStateNormal];
-        if (!self->_items.count) {
+        if (!self->_items.count && !self->_player.shufflePreparationStatus.length) {
             self->_summary.text = self.showingAlbums ? @"No albums found" : @"No tracks found";
         }
         [self->_collection reloadData];
@@ -819,6 +840,7 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     [view deselectItemAtIndexPath:indexPath animated:YES];
     if (self.showingAlbums) {
+        [self cancelShuffle];
         LibraryController *album = [[LibraryController alloc] initWithClient:_client player:_player album:_items[indexPath.item]];
         album.onShowPlayer = self.onShowPlayer;
         [self.navigationController pushViewController:album animated:YES];

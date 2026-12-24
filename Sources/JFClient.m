@@ -8,6 +8,11 @@
 #import <Security/Security.h>
 
 static const NSUInteger JFPageSize = 100;
+static const NSUInteger JFShufflePageSize = 300;
+
+static BOOL UsesSmallMemoryBudget(void) {
+    return [NSProcessInfo processInfo].physicalMemory <= 512ULL * 1024 * 1024;
+}
 
 NSString *JFString(id value) {
     return [value isKindOfClass:[NSString class]] ? value : nil;
@@ -157,7 +162,7 @@ static NSDictionary *SessionKeychainQuery(void) {
         config.timeoutIntervalForRequest = 20;
         config.HTTPMaximumConnectionsPerHost = 4;
         _artwork = [NSCache new];
-        _artwork.totalCostLimit = 18 * 1024 * 1024;
+        _artwork.totalCostLimit = (UsesSmallMemoryBudget() ? 8 : 18) * 1024 * 1024;
         _artwork.countLimit = 160;
         config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         _session = [NSURLSession sessionWithConfiguration:config delegate:[JFRedirectPolicy new] delegateQueue:nil];
@@ -256,6 +261,16 @@ static NSDictionary *SessionKeychainQuery(void) {
 }
 
 - (void)loadItemsOfType:(NSString *)type parent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
+    [self loadItemsOfType:type parent:parent offset:offset limit:JFPageSize mediaFields:@"MediaSources,MediaStreams" completion:completion];
+}
+
+- (void)loadShuffleItemsForParent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
+    NSUInteger limit = UsesSmallMemoryBudget() ? JFPageSize : JFShufflePageSize;
+    [self loadItemsOfType:@"Audio" parent:parent offset:offset limit:limit mediaFields:@"MediaSources" completion:completion];
+}
+
+- (void)loadItemsOfType:(NSString *)type parent:(NSString *)parent offset:(NSUInteger)offset
+                 limit:(NSUInteger)limit mediaFields:(NSString *)mediaFields completion:(JFItemsCompletion)completion {
     NSString *sort = parent.length ? @"ParentIndexNumber,IndexNumber,SortName" : @"SortName";
     NSMutableArray *query = [NSMutableArray arrayWithArray:@[
         [NSURLQueryItem queryItemWithName:@"userId" value:self.userID],
@@ -269,13 +284,13 @@ static NSDictionary *SessionKeychainQuery(void) {
         [NSURLQueryItem queryItemWithName:@"enableImageTypes" value:@"Primary"],
         [NSURLQueryItem queryItemWithName:@"enableUserData" value:@"false"],
         [NSURLQueryItem queryItemWithName:@"startIndex" value:[@(offset) stringValue]],
-        [NSURLQueryItem queryItemWithName:@"limit" value:[@(JFPageSize) stringValue]]
+        [NSURLQueryItem queryItemWithName:@"limit" value:[@(limit) stringValue]]
     ]];
     if (parent.length) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"parentId" value:parent]];
     }
     if ([type isEqualToString:@"Audio"]) {
-        [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"MediaSources,MediaStreams"]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:mediaFields]];
     }
     [self requestPath:@"/Items" query:query body:nil completion:^(NSDictionary *json, NSError *error) {
         if (error) {
@@ -295,7 +310,7 @@ static NSDictionary *SessionKeychainQuery(void) {
         }
         NSNumber *total = [json[@"TotalRecordCount"] isKindOfClass:[NSNumber class]] ? json[@"TotalRecordCount"] : nil;
         BOOL more = [items count] && (total ? offset + [items count] < total.unsignedIntegerValue
-                                           : [items count] == JFPageSize);
+                                           : [items count] == limit);
         completion(items, more, nil);
     }];
 }
