@@ -16,10 +16,6 @@ For a local build on 64-bit Linux with Bash, curl, Python 3, tar, xz, zip, and u
 
 The bundle signing and verification follow the [EightFin iOS 8 build](https://github.com/amorathecat1/EightFin/commit/61b014101f9d7aa7c7e0c609d0a03aab35a6a4c3). The adapted verifier is under the [MIT license](ci/LICENSE).
 
-## First device test
-
-On iOS 8.4.1 and iOS 9.3.5, sign in and open an album. Play an MP3 and a FLAC track from your own Jellyfin library. Verify that the first plays directly and that Jellyfin transcodes the FLAC to MP3. Lock the screen and check that audio continues, then try pause, next, and automatic advancement. For an album with more than 100 tracks, load the pages you want in the queue before selecting the starting track.
-
 ## License
 
 LegacyFinMusic is available under the [Mozilla Public License 2.0](LICENSE). The build downloads its toolchain and SDK separately under their respective terms.
