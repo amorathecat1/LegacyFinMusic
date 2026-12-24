@@ -11,10 +11,19 @@ static UIColor *Accent(void) {
     return [UIColor colorWithRed:0.37 green:0.88 blue:0.79 alpha:1.0];
 }
 
+static UIColor *AccentOnLight(void) {
+    return [UIColor colorWithRed:0.00 green:0.39 blue:0.36 alpha:1.0];
+}
+
+static UIAlertController *LightDialog(NSString *title, NSString *message, UIAlertControllerStyle style) {
+    UIAlertController *dialog = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:style];
+    dialog.view.tintColor = AccentOnLight();
+    return dialog;
+}
+
 static void ShowError(UIViewController *controller, NSString *title, NSString *message) {
     if (!controller.view.window || controller.presentedViewController) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = LightDialog(title, message, UIAlertControllerStyleAlert);
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [controller presentViewController:alert animated:YES completion:nil];
 }
@@ -74,6 +83,7 @@ static UIButton *Action(NSString *title, id target, SEL action) {
     [super viewDidLoad];
     self.title = @"Sign In";
     self.tableView.backgroundColor = Background();
+    self.tableView.tintColor = Accent();
     self.tableView.separatorColor = Border();
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 136)];
@@ -167,9 +177,9 @@ static UIButton *Action(NSString *title, id target, SEL action) {
     }
     [self.view endEditing:YES];
     if ([URL.scheme.lowercaseString isEqual:@"http"]) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Connect over HTTP?"
-            message:@"Your password and session token will travel unencrypted. Continue only on your trusted home network."
-            preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *alert = LightDialog(@"Connect over HTTP?",
+            @"Your password and session token will travel unencrypted. Continue only on your trusted home network.",
+            UIAlertControllerStyleAlert);
         [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
         [alert addAction:[UIAlertAction actionWithTitle:@"Connect" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *action) { [self connectTo:URL username:name password:password.text ?: @""]; }]];
@@ -203,9 +213,9 @@ static UIButton *Action(NSString *title, id target, SEL action) {
             if (self.onLogin) self.onLogin(client);
             return;
         }
-        UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"Couldn’t remember this sign-in"
-            message:@"The device’s Keychain is unavailable. You can use Jellyfin now, but you’ll need to sign in again after closing the app."
-            preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *notice = LightDialog(@"Couldn’t remember this sign-in",
+            @"The device’s Keychain is unavailable. You can use Jellyfin now, but you’ll need to sign in again after closing the app.",
+            UIAlertControllerStyleAlert);
         [notice addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *action) { if (self.onLogin) self.onLogin(client); }]];
         [self presentViewController:notice animated:YES completion:nil];
@@ -408,6 +418,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _seek = [UISlider new];
     _seek.continuous = NO;
     _seek.minimumTrackTintColor = Accent();
+    _seek.tintColor = Accent();
     _seek.maximumTrackTintColor = Border();
     _seek.accessibilityLabel = @"Playback position";
     [_seek addTarget:self action:@selector(seek:) forControlEvents:UIControlEventValueChanged];
@@ -475,9 +486,9 @@ static NSString *ItemDuration(NSDictionary *item) {
     UIViewController *presenter = self.navigationController.topViewController ?: self;
     if (presenter.presentedViewController) return;
     NSNumber *selected = @([JFClient transcodeBitrateKbps]);
-    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"MP3 Bitrate"
-        message:@"Applies when the next transcoded stream starts. Direct play keeps the original quality."
-        preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *picker = LightDialog(@"MP3 Bitrate",
+        @"Applies when the next transcoded stream starts. Direct play keeps the original quality.",
+        UIAlertControllerStyleActionSheet);
     __weak NowPlayingController *weakSelf = self;
     for (NSNumber *rate in [JFClient transcodeBitrateOptions]) {
         NSString *title = [NSString stringWithFormat:@"%@ kbps%@", rate, [rate isEqual:selected] ? @"  ✓" : @""];
@@ -902,7 +913,7 @@ static NSString *ItemDuration(NSDictionary *item) {
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-    self.window.tintColor = Accent();
+    self.window.tintColor = AccentOnLight();
     JFClient *saved = [JFClient restoreSession];
     if (saved) [self openLibrary:saved];
     else [self openLoginWithExpiredNotice:NO];
@@ -918,6 +929,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _navigation = [[UINavigationController alloc] initWithRootViewController:controller];
     _navigation.navigationBar.barStyle = UIBarStyleBlack;
     _navigation.navigationBar.barTintColor = Background();
+    _navigation.navigationBar.tintColor = Accent();
     _navigation.navigationBar.translucent = NO;
     _navigation.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink()};
     self.window.rootViewController = _navigation;
