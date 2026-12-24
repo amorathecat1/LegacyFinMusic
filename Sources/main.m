@@ -376,6 +376,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     UIButton *_next;
     UIButton *_shuffle;
     UIButton *_repeat;
+    UIButton *_bitrate;
 }
 
 - (instancetype)initWithPlayer:(LFMusicPlayer *)player client:(JFClient *)client {
@@ -422,9 +423,16 @@ static NSString *ItemDuration(NSDictionary *item) {
     _previous.titleLabel.font = _next.titleLabel.font = [UIFont boldSystemFontOfSize:27];
     _shuffle = Action(@"Shuffle Off", _player, @selector(toggleShuffle));
     _repeat = Action(@"Repeat Off", _player, @selector(cycleRepeat));
-    _shuffle.layer.cornerRadius = _repeat.layer.cornerRadius = 10;
+    _bitrate = Action(@"MP3 bitrate", self, @selector(chooseBitrate));
+    _bitrate.accessibilityLabel = @"MP3 transcoding bitrate";
+    _bitrate.backgroundColor = Border();
+    for (UIButton *button in @[_shuffle, _repeat, _bitrate]) {
+        button.titleLabel.adjustsFontSizeToFitWidth = YES;
+        button.titleLabel.minimumScaleFactor = 0.76;
+    }
+    _shuffle.layer.cornerRadius = _repeat.layer.cornerRadius = _bitrate.layer.cornerRadius = 10;
 
-    for (UIView *view in @[_art, _titleLabel, _artist, _album, _streamInfo, _elapsed, _duration, _seek, _previous, _toggle, _next, _shuffle, _repeat]) {
+    for (UIView *view in @[_art, _titleLabel, _artist, _album, _streamInfo, _elapsed, _duration, _seek, _previous, _toggle, _next, _shuffle, _repeat, _bitrate]) {
         [self.view addSubview:view];
     }
     [self updateTrack];
@@ -453,11 +461,37 @@ static NSString *ItemDuration(NSDictionary *item) {
     _previous.frame = CGRectMake(center - 107, y + 141, 58, 44);
     _toggle.frame = CGRectMake(center - 44, y + 141, 88, 44);
     _next.frame = CGRectMake(center + 49, y + 141, 58, 44);
-    _shuffle.frame = CGRectMake(center - 104, y + 189, 98, 44);
-    _repeat.frame = CGRectMake(center + 6, y + 189, 98, 44);
+    CGFloat modeWidth = MIN(controlWidth, 320);
+    CGFloat buttonWidth = (modeWidth - 8) / 3;
+    CGFloat modeX = center - modeWidth / 2;
+    _shuffle.frame = CGRectMake(modeX, y + 189, buttonWidth, 44);
+    _repeat.frame = CGRectMake(modeX + buttonWidth + 4, y + 189, buttonWidth, 44);
+    _bitrate.frame = CGRectMake(modeX + 2 * (buttonWidth + 4), y + 189, buttonWidth, 44);
 }
 
 - (void)seek:(UISlider *)slider { [_player seekTo:slider.value]; }
+
+- (void)chooseBitrate {
+    UIViewController *presenter = self.navigationController.topViewController ?: self;
+    if (presenter.presentedViewController) return;
+    NSNumber *selected = @([JFClient transcodeBitrateKbps]);
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"MP3 Bitrate"
+        message:@"Applies when the next transcoded stream starts. Direct play keeps the original quality."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak NowPlayingController *weakSelf = self;
+    for (NSNumber *rate in [JFClient transcodeBitrateOptions]) {
+        NSString *title = [NSString stringWithFormat:@"%@ kbps%@", rate, [rate isEqual:selected] ? @"  ✓" : @""];
+        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) {
+                [JFClient setTranscodeBitrateKbps:rate.unsignedIntegerValue];
+                [weakSelf updateTrack];
+            }]];
+    }
+    [picker addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    picker.popoverPresentationController.sourceView = _bitrate;
+    picker.popoverPresentationController.sourceRect = _bitrate.bounds;
+    [presenter presentViewController:picker animated:YES completion:nil];
+}
 
 - (void)updateTrack {
     if (!self.isViewLoaded) return;
@@ -468,6 +502,9 @@ static NSString *ItemDuration(NSDictionary *item) {
     _artist.text = TrackArtist(track);
     _album.text = progress ?: JFString(track[@"Album"]);
     _streamInfo.text = _player.playbackDetails;
+    NSString *rate = [NSString stringWithFormat:@"%lu kbps", (unsigned long)[JFClient transcodeBitrateKbps]];
+    [_bitrate setTitle:rate forState:UIControlStateNormal];
+    _bitrate.accessibilityValue = rate;
     [_art showItem:track client:_client size:656];
     [_toggle setTitle:_player.playing ? @"Pause" : @"Play" forState:UIControlStateNormal];
     _toggle.enabled = track != nil;

@@ -107,6 +107,20 @@ static NSDictionary *SessionKeychainQuery(void) {
     return parts.URL;
 }
 
++ (NSArray *)transcodeBitrateOptions {
+    return @[@96, @128, @160, @192, @256, @320];
+}
+
++ (NSUInteger)transcodeBitrateKbps {
+    NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"TranscodeBitrateKbps"];
+    return [[self transcodeBitrateOptions] containsObject:@(saved)] ? (NSUInteger)saved : 192;
+}
+
++ (void)setTranscodeBitrateKbps:(NSUInteger)bitrate {
+    if (![[self transcodeBitrateOptions] containsObject:@(bitrate)]) return;
+    [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)bitrate forKey:@"TranscodeBitrateKbps"];
+}
+
 + (instancetype)restoreSession {
     NSMutableDictionary *query = [SessionKeychainQuery() mutableCopy];
     query[(__bridge id)kSecReturnData] = @YES;
@@ -393,17 +407,17 @@ static NSDictionary *SessionKeychainQuery(void) {
     if (sourceID.length) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"mediaSourceId" value:sourceID]];
     }
-    static const NSUInteger transcodeBitrate = 192000;
+    NSUInteger bitrateKbps = [[self class] transcodeBitrateKbps];
     if (!direct) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"mp3"]];
-        [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:[@(transcodeBitrate) stringValue]]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:[@(bitrateKbps * 1000) stringValue]]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioChannels" value:@"2"]];
     }
     parts.queryItems = query;
     NSURL *URL = parts.URL;
     if (URL && details) {
         *details = direct ? DirectStreamDetails(track, source, container) :
-            [NSString stringWithFormat:@"Transcoding  ·  MP3  ·  %lu kbps target", (unsigned long)(transcodeBitrate / 1000)];
+            [NSString stringWithFormat:@"Transcoding  ·  MP3  ·  %lu kbps target", (unsigned long)bitrateKbps];
     }
     return URL;
 }

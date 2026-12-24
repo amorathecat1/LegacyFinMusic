@@ -10,6 +10,9 @@ typedef void (^JFItemsCompletion)(NSArray *items, BOOL hasMore, NSError *error);
 
 @interface JFClient : NSObject
 @property (nonatomic, copy) void (^onSessionExpired)(void);
++ (NSArray *)transcodeBitrateOptions;
++ (NSUInteger)transcodeBitrateKbps;
++ (void)setTranscodeBitrateKbps:(NSUInteger)bitrate;
 + (instancetype)restoreSession;
 + (BOOL)clearSavedSession;
 - (BOOL)saveSession;
