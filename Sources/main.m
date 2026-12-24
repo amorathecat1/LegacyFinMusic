@@ -447,8 +447,8 @@ static NSString *ItemDuration(NSDictionary *item) {
     _previous.titleLabel.font = _next.titleLabel.font = [UIFont boldSystemFontOfSize:27];
     _shuffle = Action(@"Shuffle Off", _player, @selector(toggleShuffle));
     _repeat = Action(@"Repeat Off", _player, @selector(cycleRepeat));
-    _bitrate = Action(@"MP3 bitrate", self, @selector(chooseBitrate));
-    _bitrate.accessibilityLabel = @"MP3 transcoding bitrate";
+    _bitrate = Action(@"AAC bitrate", self, @selector(chooseBitrate));
+    _bitrate.accessibilityLabel = @"AAC transcoding bitrate";
     _bitrate.backgroundColor = Border();
     for (UIButton *button in @[_shuffle, _repeat, _bitrate]) {
         button.titleLabel.adjustsFontSizeToFitWidth = YES;
@@ -504,7 +504,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     UIViewController *presenter = self.navigationController.topViewController ?: self;
     if (presenter.presentedViewController) return;
     NSNumber *selected = @([JFClient transcodeBitrateKbps]);
-    UIAlertController *picker = LightDialog(@"MP3 Bitrate",
+    UIAlertController *picker = LightDialog(@"AAC Bitrate",
         @"Applies when the next transcoded stream starts. Direct play keeps the original quality.",
         UIAlertControllerStyleActionSheet);
     __weak NowPlayingController *weakSelf = self;
