@@ -420,7 +420,8 @@ static NSDictionary *SessionKeychainQuery(void) {
     NSDictionary *source = JFPrimaryMediaSource(track);
     NSString *container = JFString(source[@"Container"]).lowercaseString ?: JFString(track[@"Container"]).lowercaseString;
     BOOL direct = !forceMP3 && [@[@"mp3", @"aac", @"m4a", @"mp4", @"wav", @"aiff", @"aif", @"caf"] containsObject:container ?: @""];
-    NSString *path = [NSString stringWithFormat:@"/Audio/%@/stream.%@", itemID, direct ? container : @"mp3"];
+    NSString *path = direct ? [NSString stringWithFormat:@"/Audio/%@/stream.%@", itemID, container]
+                            : [NSString stringWithFormat:@"/Audio/%@/main.m3u8", itemID];
     NSURLComponents *parts = [self componentsForPath:path];
     NSMutableArray *query = [NSMutableArray arrayWithArray:@[
         [NSURLQueryItem queryItemWithName:@"static" value:direct ? @"true" : @"false"],
@@ -432,22 +433,20 @@ static NSDictionary *SessionKeychainQuery(void) {
     }
     NSUInteger bitrateKbps = [[self class] transcodeBitrateKbps];
     if (!direct) {
-        // Jellyfin uses the playback session to identify progressive transcode files.
+        // HLS: a finite playlist, so the player knows where the song ends and can seek.
+        [query addObject:[NSURLQueryItem queryItemWithName:@"deviceId" value:self.deviceID]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"segmentContainer" value:@"ts"]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"playSessionId" value:[NSUUID UUID].UUIDString]];
-        [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"mp3"]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"aac"]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:[@(bitrateKbps * 1000) stringValue]]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioChannels" value:@"2"]];
-        if (seconds > 0) {
-            NSNumber *ticks = @((long long)(seconds * 10000000.0));
-            [query addObject:[NSURLQueryItem queryItemWithName:@"startTimeTicks" value:ticks.stringValue]];
-        }
     }
     parts.queryItems = query;
     NSURL *URL = parts.URL;
     if (URL && transcoding) *transcoding = !direct;
     if (URL && details) {
         *details = direct ? DirectStreamDetails(track, source, container) :
-            [NSString stringWithFormat:@"Transcoding  ·  MP3  ·  %lu kbps target", (unsigned long)bitrateKbps];
+            [NSString stringWithFormat:@"Transcoding  ·  AAC  ·  %lu kbps target", (unsigned long)bitrateKbps];
     }
     return URL;
 }

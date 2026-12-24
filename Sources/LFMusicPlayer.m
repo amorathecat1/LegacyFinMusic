@@ -181,25 +181,11 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 - (BOOL)canSeek {
     AVPlayerItem *item = self.player.currentItem;
     return item.status == AVPlayerItemStatusReadyToPlay && self.duration > 0 &&
-           (self.transcoding || item.seekableTimeRanges.count > 0);
+           item.seekableTimeRanges.count > 0;
 }
 
 - (void)seekTo:(double)seconds {
     if (!self.canSeek) return;
-    if (self.transcoding) {
-        double offset = MAX(0, MIN(self.duration - 0.1, seconds));
-        // Progressive MP3 can advertise time ranges without accepting byte-range seeks.
-        NSString *details = nil;
-        NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:offset
-                                      transcoding:NULL details:&details];
-        if (!URL) return;
-        self.recoveryAttempted = NO;
-        [self replaceItem:URL details:details transcoding:YES offset:offset];
-        if (self.requestedPlayback) [self.player play];
-        [self publish];
-        return;
-    }
-
     AVPlayerItem *item = self.player.currentItem;
     double offset = MAX(0, MIN(self.duration, seconds));
     self.seeking = YES;
@@ -290,6 +276,10 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     self.streamDetails = details;
     [self.player.currentItem removeObserver:self forKeyPath:@"status" context:ItemStatusContext];
     AVPlayerItem *item = URL ? [AVPlayerItem playerItemWithURL:URL] : nil;
+    // Stop at the listed length even if the stream keeps going.
+    if (transcoding && self.trackDuration > 0) {
+        item.forwardPlaybackEndTime = CMTimeMakeWithSeconds(self.trackDuration, 600);
+    }
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:ItemStatusContext];
     [self.player replaceCurrentItemWithPlayerItem:item];
 }
@@ -409,7 +399,9 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:offset
                                   transcoding:NULL details:&details];
     if (!URL) return NO;
-    [self replaceItem:URL details:details transcoding:YES offset:offset];
+    [self replaceItem:URL details:details transcoding:YES offset:0];
+    self.furthestPosition = offset;
+    if (offset > 0) [self.player.currentItem seekToTime:CMTimeMakeWithSeconds(offset, 600) completionHandler:nil];
     return YES;
 }
 
@@ -419,7 +411,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     if (!self.recoveryAttempted && (!self.transcoding || position >= 1.0)) {
         self.recoveryAttempted = YES;
         if ([self openMP3At:position]) {
-            NSLog(@"LegacyFinMusic: recovering interrupted audio at %.1fs.", self.streamOffset);
+            NSLog(@"LegacyFinMusic: recovering interrupted audio at %.1fs.", position);
             if (self.requestedPlayback) [self.player play];
             [self publish];
             return;
