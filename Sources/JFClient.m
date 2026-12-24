@@ -432,6 +432,8 @@ static NSDictionary *SessionKeychainQuery(void) {
     }
     NSUInteger bitrateKbps = [[self class] transcodeBitrateKbps];
     if (!direct) {
+        // Jellyfin uses the playback session to identify progressive transcode files.
+        [query addObject:[NSURLQueryItem queryItemWithName:@"playSessionId" value:[NSUUID UUID].UUIDString]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"mp3"]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:[@(bitrateKbps * 1000) stringValue]]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioChannels" value:@"2"]];

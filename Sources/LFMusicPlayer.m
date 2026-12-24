@@ -34,7 +34,6 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 @property (nonatomic, readwrite) LFRepeatMode repeatMode;
 @property (nonatomic) NSUInteger index;
 @property (nonatomic) BOOL requestedPlayback;
-@property (nonatomic) BOOL retrying;
 @property (nonatomic, copy) NSString *streamDetails;
 @property (nonatomic) BOOL transcoding;
 @property (nonatomic) double streamOffset;
@@ -161,7 +160,6 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
         NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:offset
                                       transcoding:NULL details:&details];
         if (!URL) return;
-        self.retrying = YES;
         [self replaceItem:URL details:details transcoding:YES offset:offset];
         if (self.requestedPlayback) [self.player play];
         [self publish];
@@ -231,7 +229,6 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 }
 
 - (void)loadTrack:(BOOL)play {
-    self.retrying = NO;
     [self replaceWithTrack];
     if (play) [self resume];
     else [self publish];
@@ -257,7 +254,6 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 - (void)resume {
     if (!self.track) return;
     if (!self.player.currentItem || self.player.currentItem.status == AVPlayerItemStatusFailed) {
-        self.retrying = NO;
         [self replaceWithTrack];
     }
     if (!self.player.currentItem) {
@@ -352,15 +348,16 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (void)recoverFromFailure:(AVPlayerItem *)item {
     if (item != self.player.currentItem) return;
-    NSString *details = nil;
-    NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:0 transcoding:NULL details:&details];
-    NSURL *original = [(AVURLAsset *)item.asset URL];
-    if (!self.retrying && fallback && ![original isEqual:fallback]) {
-        self.retrying = YES;
-        [self replaceItem:fallback details:details transcoding:YES offset:0];
-        if (self.requestedPlayback) [self.player play];
-        [self publish];
-        return;
+    if (!self.transcoding) {
+        NSString *details = nil;
+        NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:0
+                                           transcoding:NULL details:&details];
+        if (fallback) {
+            [self replaceItem:fallback details:details transcoding:YES offset:0];
+            if (self.requestedPlayback) [self.player play];
+            [self publish];
+            return;
+        }
     }
     [self replaceItem:nil details:nil transcoding:NO offset:0];
     [self pause];
