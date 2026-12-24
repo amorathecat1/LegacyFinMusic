@@ -4,6 +4,8 @@ A native Jellyfin music client for ARMv7 iPhones and iPads running iOS 8.0 or iO
 
 Browse cover art in the album grid or scroll through the track list. The mini-player keeps playback controls available while browsing, and a landscape iPad can show Now Playing next to the library. Tap a track to play it and queue the remaining loaded tracks. Supported audio containers are streamed directly when possible. Jellyfin transcodes other tracks to MP3. Now Playing includes previous, next, pause, and seeking when the stream is seekable. It is set up for background playback and system media controls.
 
+Search by track title or artist from **Tracks**. Tap a matching artist or a linked artist name in **Now Playing** to open their tracks.
+
 Use **Shuffle All** to shuffle the entire music library or **Shuffle Album** to shuffle one album. In **Now Playing**, Shuffle changes the queue without interrupting the current track. Repeat cycles through **Off**, **All**, and **One**.
 
 Tap the bitrate button in **Now Playing** to choose an MP3 transcoding target from 96 to 320 kbps. The default is 192 kbps. The saved setting applies to new transcoded streams. Direct play uses the original file.

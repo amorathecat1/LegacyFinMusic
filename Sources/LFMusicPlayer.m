@@ -36,6 +36,8 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 @property (nonatomic) BOOL requestedPlayback;
 @property (nonatomic) BOOL retrying;
 @property (nonatomic, copy) NSString *streamDetails;
+@property (nonatomic) BOOL transcoding;
+@property (nonatomic) double streamOffset;
 @property (nonatomic) BOOL resumeAfterInterruption;
 @property (nonatomic, strong) id timer;
 @property (nonatomic, copy) NSArray *commandTargets;
@@ -132,27 +134,48 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (double)elapsed {
     double seconds = CMTimeGetSeconds(self.player.currentTime);
-    return isfinite(seconds) && seconds >= 0 ? seconds : 0;
+    return self.streamOffset + (isfinite(seconds) && seconds >= 0 ? seconds : 0);
 }
 
 - (double)duration {
+    id ticks = self.track[@"RunTimeTicks"];
+    double trackDuration = [ticks isKindOfClass:[NSNumber class]] ? [ticks doubleValue] / 10000000.0 : 0;
+    if (self.transcoding && trackDuration > 0) return trackDuration;
     AVPlayerItem *item = self.player.currentItem;
     double seconds = item ? CMTimeGetSeconds(item.duration) : 0;
-    if (isfinite(seconds) && seconds > 0) return seconds;
-    id ticks = self.track[@"RunTimeTicks"];
-    return [ticks isKindOfClass:[NSNumber class]] ? [ticks doubleValue] / 10000000.0 : 0;
+    return isfinite(seconds) && seconds > 0 ? self.streamOffset + seconds : trackDuration;
 }
 
 - (BOOL)canSeek {
-    return self.player.currentItem.status == AVPlayerItemStatusReadyToPlay &&
-           self.player.currentItem.seekableTimeRanges.count > 0 && self.duration > 0;
+    AVPlayerItem *item = self.player.currentItem;
+    return item.status == AVPlayerItemStatusReadyToPlay && self.duration > 0 &&
+           (self.transcoding || item.seekableTimeRanges.count > 0);
 }
 
 - (void)seekTo:(double)seconds {
     if (!self.canSeek) return;
-    seconds = MAX(0, MIN(self.duration, seconds));
-    [self.player seekToTime:CMTimeMakeWithSeconds(seconds, 600) completionHandler:^(BOOL finished) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self publish]; });
+    if (self.transcoding) {
+        double offset = MAX(0, MIN(self.duration - 0.1, seconds));
+        // Progressive MP3 can advertise time ranges without accepting byte-range seeks.
+        NSString *details = nil;
+        NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:offset
+                                      transcoding:NULL details:&details];
+        if (!URL) return;
+        self.retrying = YES;
+        [self replaceItem:URL details:details transcoding:YES offset:offset];
+        if (self.requestedPlayback) [self.player play];
+        [self publish];
+        return;
+    }
+
+    AVPlayerItem *item = self.player.currentItem;
+    double offset = MAX(0, MIN(self.duration, seconds));
+    [self.player seekToTime:CMTimeMakeWithSeconds(offset, 600) completionHandler:^(BOOL finished) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (item != self.player.currentItem) return;
+            if (finished && self.requestedPlayback) [self.player play];
+            [self publish];
+        });
     }];
 }
 
@@ -216,11 +239,14 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (void)replaceWithTrack {
     NSString *details = nil;
-    NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:NO details:&details];
-    [self replaceItem:URL details:details];
+    BOOL transcoding = NO;
+    NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:NO startingAt:0 transcoding:&transcoding details:&details];
+    [self replaceItem:URL details:details transcoding:transcoding offset:0];
 }
 
-- (void)replaceItem:(NSURL *)URL details:(NSString *)details {
+- (void)replaceItem:(NSURL *)URL details:(NSString *)details transcoding:(BOOL)transcoding offset:(double)offset {
+    self.transcoding = transcoding;
+    self.streamOffset = offset;
     self.streamDetails = details;
     [self.player.currentItem removeObserver:self forKeyPath:@"status" context:ItemStatusContext];
     AVPlayerItem *item = URL ? [AVPlayerItem playerItemWithURL:URL] : nil;
@@ -285,7 +311,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     self.queue = @[];
     self.orderedQueue = @[];
     self.index = 0;
-    [self replaceItem:nil details:nil];
+    [self replaceItem:nil details:nil transcoding:NO offset:0];
     [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
     [self publish];
 }
@@ -327,16 +353,16 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 - (void)recoverFromFailure:(AVPlayerItem *)item {
     if (item != self.player.currentItem) return;
     NSString *details = nil;
-    NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES details:&details];
+    NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:0 transcoding:NULL details:&details];
     NSURL *original = [(AVURLAsset *)item.asset URL];
     if (!self.retrying && fallback && ![original isEqual:fallback]) {
         self.retrying = YES;
-        [self replaceItem:fallback details:details];
+        [self replaceItem:fallback details:details transcoding:YES offset:0];
         if (self.requestedPlayback) [self.player play];
         [self publish];
         return;
     }
-    [self replaceItem:nil details:nil];
+    [self replaceItem:nil details:nil transcoding:NO offset:0];
     [self pause];
     if (self.onError) self.onError(@"Playback failed. Check your Jellyfin connection and the server's audio transcoding permissions, then tap Play to retry.");
 }

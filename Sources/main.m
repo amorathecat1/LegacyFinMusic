@@ -37,6 +37,16 @@ static NSString *TrackArtist(NSDictionary *track) {
     return names.count ? [names componentsJoinedByString:@", "] : JFString(track[@"AlbumArtist"]);
 }
 
+static NSDictionary *TrackArtistItem(NSDictionary *track) {
+    for (NSString *key in @[@"ArtistItems", @"AlbumArtists"]) {
+        NSArray *artists = [track[key] isKindOfClass:[NSArray class]] ? track[key] : nil;
+        for (id artist in artists) {
+            if ([artist isKindOfClass:[NSDictionary class]] && JFString(artist[@"Id"]).length) return artist;
+        }
+    }
+    return nil;
+}
+
 static NSMutableDictionary *CopyPresentFields(NSDictionary *item, NSArray *keys) {
     NSMutableDictionary *fields = [NSMutableDictionary dictionaryWithCapacity:keys.count];
     for (NSString *key in keys) {
@@ -328,7 +338,7 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (void)configure:(NSDictionary *)item client:(JFClient *)client grid:(BOOL)grid {
     _grid = grid;
     _title.text = JFString(item[@"Name"]) ?: @"Untitled";
-    _artist.text = TrackArtist(item);
+    _artist.text = [JFString(item[@"Type"]) isEqualToString:@"MusicArtist"] ? @"Artist" : TrackArtist(item);
     _duration.text = grid ? @"" : ItemDuration(item);
     self.accessibilityLabel = _artist.text.length ? [NSString stringWithFormat:@"%@, %@", _title.text, _artist.text] : _title.text;
     self.accessibilityValue = _duration.text;
@@ -368,6 +378,7 @@ static NSString *ItemDuration(NSDictionary *item) {
 @interface NowPlayingController : UIViewController
 - (instancetype)initWithPlayer:(LFMusicPlayer *)player client:(JFClient *)client;
 - (void)updateTrack;
+@property (nonatomic, copy) void (^onShowArtist)(NSDictionary *artist);
 @end
 
 @implementation NowPlayingController {
@@ -375,7 +386,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     JFClient *_client;
     LFArtworkView *_art;
     UILabel *_titleLabel;
-    UILabel *_artist;
+    UIButton *_artist;
     UILabel *_album;
     UILabel *_streamInfo;
     UILabel *_elapsed;
@@ -406,12 +417,14 @@ static NSString *ItemDuration(NSDictionary *item) {
     self.view.clipsToBounds = YES;
     _art = [LFArtworkView new];
     _titleLabel = Label(25, YES, Ink());
-    _artist = Label(16, NO, Accent());
+    _artist = Action(@"", self, @selector(showArtist));
+    _artist.titleLabel.font = [UIFont systemFontOfSize:16];
+    _artist.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     _album = Label(14, NO, Muted());
     _streamInfo = Label(13, NO, Muted());
     _streamInfo.adjustsFontSizeToFitWidth = YES;
     _streamInfo.minimumScaleFactor = 0.75;
-    for (UILabel *label in @[_titleLabel, _artist, _album, _streamInfo]) label.textAlignment = NSTextAlignmentCenter;
+    for (UILabel *label in @[_titleLabel, _album, _streamInfo]) label.textAlignment = NSTextAlignmentCenter;
     _elapsed = Label(12, NO, Muted());
     _duration = Label(12, NO, Muted());
     _duration.textAlignment = NSTextAlignmentRight;
@@ -462,7 +475,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     CGFloat y = side ? MAX(4, (h - 230) / 2) : artY + artSize + 10;
     _art.frame = CGRectMake(artX, artY, artSize, artSize);
     _titleLabel.frame = CGRectMake(x, y, controlWidth, 30);
-    _artist.frame = CGRectMake(x, y + 32, controlWidth, 21);
+    _artist.frame = CGRectMake(x, y + 30, controlWidth, 27);
     _album.frame = CGRectMake(x, y + 54, controlWidth, 19);
     _streamInfo.frame = CGRectMake(x, y + 75, controlWidth, 19);
     _seek.frame = CGRectMake(x, y + 95, controlWidth, 30);
@@ -478,6 +491,11 @@ static NSString *ItemDuration(NSDictionary *item) {
     _shuffle.frame = CGRectMake(modeX, y + 189, buttonWidth, 44);
     _repeat.frame = CGRectMake(modeX + buttonWidth + 4, y + 189, buttonWidth, 44);
     _bitrate.frame = CGRectMake(modeX + 2 * (buttonWidth + 4), y + 189, buttonWidth, 44);
+}
+
+- (void)showArtist {
+    NSDictionary *artist = TrackArtistItem(_player.track);
+    if (artist && self.onShowArtist) self.onShowArtist(artist);
 }
 
 - (void)seek:(UISlider *)slider { [_player seekTo:slider.value]; }
@@ -510,7 +528,13 @@ static NSString *ItemDuration(NSDictionary *item) {
     NSString *progress = _player.shufflePreparationStatus;
     _titleLabel.text = track ? (JFString(track[@"Name"]) ?: @"Untitled") :
         (progress.length ? @"Preparing shuffle…" : @"Nothing is playing");
-    _artist.text = TrackArtist(track);
+    NSDictionary *artist = TrackArtistItem(track);
+    _artist.enabled = artist && self.onShowArtist;
+    NSString *artistName = JFString(artist[@"Name"]) ?: TrackArtist(track);
+    NSString *artistTitle = _artist.enabled && artistName.length ? [artistName stringByAppendingString:@"  ›"] : artistName;
+    [_artist setTitle:artistTitle forState:UIControlStateNormal];
+    _artist.accessibilityLabel = artistName;
+    _artist.accessibilityHint = _artist.enabled ? @"Opens the artist’s tracks" : nil;
     _album.text = progress ?: JFString(track[@"Album"]);
     _streamInfo.text = _player.playbackDetails;
     NSString *rate = [NSString stringWithFormat:@"%lu kbps", (unsigned long)[JFClient transcodeBitrateKbps]];
@@ -537,8 +561,8 @@ static NSString *ItemDuration(NSDictionary *item) {
 }
 @end
 
-@interface LibraryController : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
-- (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album;
+@interface LibraryController : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UITextFieldDelegate>
+- (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album artist:(NSDictionary *)artist;
 - (void)updatePlayer;
 @property (nonatomic, copy) void (^onSignOut)(void);
 @property (nonatomic, copy) void (^onShowPlayer)(void);
@@ -548,6 +572,14 @@ static NSString *ItemDuration(NSDictionary *item) {
     JFClient *_client;
     LFMusicPlayer *_player;
     NSDictionary *_album;
+    NSDictionary *_artistGroup;
+    NSArray *_artistMatches;
+    NSString *_searchTerm;
+    UITextField *_searchField;
+    UIView *_searchBar;
+    CGRect _keyboardFrame;
+    NSURLSessionDataTask *_pageTask;
+    NSURLSessionDataTask *_artistTask;
     NSMutableArray *_items;
     UICollectionView *_collection;
     UICollectionViewFlowLayout *_layout;
@@ -572,12 +604,13 @@ static NSString *ItemDuration(NSDictionary *item) {
     NSUInteger _shuffleVersion;
 }
 
-- (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album {
+- (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album artist:(NSDictionary *)artist {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _client = client;
         _player = player;
         _album = album;
+        _artistGroup = artist;
         _items = [NSMutableArray new];
     }
     return self;
@@ -585,11 +618,11 @@ static NSString *ItemDuration(NSDictionary *item) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = _album ? @"Album" : @"LegacyFinMusic";
+    self.title = _album ? @"Album" : (_artistGroup ? @"Artist" : @"LegacyFinMusic");
     self.view.backgroundColor = Background();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Now Playing"
         style:UIBarButtonItemStylePlain target:self action:@selector(showPlayer)];
-    if (!_album) {
+    if (self.isLibraryRoot) {
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Sign Out"
             style:UIBarButtonItemStylePlain target:self action:@selector(signOut)];
     }
@@ -598,13 +631,13 @@ static NSString *ItemDuration(NSDictionary *item) {
     _summary = Label(14, NO, Muted());
     [self.view addSubview:_heading];
     [self.view addSubview:_summary];
-    _shuffleAll = Action(_album ? @"Shuffle Album" : @"Shuffle All", self, @selector(shuffleAll));
+    _shuffleAll = Action([self shuffleTitle], self, @selector(shuffleAll));
     _shuffleAll.backgroundColor = Surface();
     _shuffleAll.layer.cornerRadius = 10;
     [self.view addSubview:_shuffleAll];
-    if (_album) {
+    if (!self.isLibraryRoot) {
         _albumArt = [LFArtworkView new];
-        [_albumArt showItem:_album client:_client size:384];
+        [_albumArt showItem:(_album ?: _artistGroup) client:_client size:384];
         [self.view addSubview:_albumArt];
     } else {
         _categories = [[UISegmentedControl alloc] initWithItems:@[@"Albums", @"Tracks"]];
@@ -615,6 +648,29 @@ static NSString *ItemDuration(NSDictionary *item) {
         [_categories setTitleTextAttributes:@{NSForegroundColorAttributeName: Background()} forState:UIControlStateSelected];
         [_categories addTarget:self action:@selector(reloadLibrary) forControlEvents:UIControlEventValueChanged];
         [self.view addSubview:_categories];
+
+        _searchBar = [UIView new];
+        _searchBar.backgroundColor = Surface();
+        _searchBar.layer.cornerRadius = 9;
+        _searchField = [UITextField new];
+        _searchField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"Search tracks or artists"
+            attributes:@{NSForegroundColorAttributeName: Muted()}];
+        _searchField.accessibilityLabel = @"Search tracks or artists";
+        _searchField.textColor = Ink();
+        _searchField.tintColor = Accent();
+        _searchField.keyboardAppearance = UIKeyboardAppearanceDark;
+        _searchField.autocorrectionType = UITextAutocorrectionTypeNo;
+        _searchField.returnKeyType = UIReturnKeySearch;
+        _searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+        _searchField.delegate = self;
+        [_searchField addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
+        [_searchBar addSubview:_searchField];
+        [self.view addSubview:_searchBar];
+        _keyboardFrame = CGRectNull;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardChanged:)
+            name:UIKeyboardWillChangeFrameNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardChanged:)
+            name:UIKeyboardWillHideNotification object:nil];
     }
 
     _layout = [UICollectionViewFlowLayout new];
@@ -623,6 +679,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _collection = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:_layout];
     _collection.backgroundColor = Background();
     _collection.alwaysBounceVertical = YES;
+    _collection.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     _collection.dataSource = self;
     _collection.delegate = self;
     [_collection registerClass:[TrackCell class] forCellWithReuseIdentifier:@"Item"];
@@ -657,10 +714,26 @@ static NSString *ItemDuration(NSDictionary *item) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [_searchField resignFirstResponder];
     if (self.isMovingFromParentViewController) [self cancelShuffle];
 }
 
-- (BOOL)showingAlbums { return !_album && _categories.selectedSegmentIndex == 0; }
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_pageTask cancel];
+    [_artistTask cancel];
+}
+
+- (BOOL)isLibraryRoot { return !_album && !_artistGroup; }
+- (BOOL)showingAlbums { return self.isLibraryRoot && _categories.selectedSegmentIndex == 0; }
+
+- (NSString *)shuffleTitle { return _album ? @"Shuffle Album" : (_artistGroup ? @"Shuffle Artist" : @"Shuffle All"); }
+
+- (void)keyboardChanged:(NSNotification *)notification {
+    _keyboardFrame = [notification.name isEqualToString:UIKeyboardWillHideNotification] ? CGRectNull :
+        [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    [self.view setNeedsLayout];
+}
 - (void)showPlayer { if (self.onShowPlayer) self.onShowPlayer(); }
 - (void)signOut {
     [self cancelShuffle];
@@ -679,33 +752,49 @@ static NSString *ItemDuration(NSDictionary *item) {
     CGFloat usable = lane - 2 * pad;
     BOOL mini = _player.track && !panel;
     BOOL footer = _hasMore || _loading;
-    CGFloat top = _album ? 104 : 92;
+    BOOL root = self.isLibraryRoot;
+    CGFloat top = root ? 92 : 104;
+    if (_searchField.isFirstResponder && !CGRectIsNull(_keyboardFrame) && self.view.window) {
+        CGRect windowKeyboard = [self.view.window convertRect:_keyboardFrame fromWindow:nil];
+        CGRect keyboard = [self.view convertRect:windowKeyboard fromView:self.view.window];
+        if (CGRectIntersectsRect(self.view.bounds, keyboard) && CGRectGetMaxY(keyboard) >= height) {
+            height = CGRectGetMinY(keyboard);
+        }
+    }
     CGFloat bottom = height - (mini ? 68 : 0) - (footer ? 42 : 0) - 4;
 
     if (panel) [self preparePanel];
     _panel.view.hidden = !panel;
     if (panel) _panel.view.frame = CGRectMake(width - panelWidth - 14, 12, panelWidth, MAX(0, height - 24));
     _albumArt.frame = CGRectMake(pad, 12, 76, 76);
-    CGFloat titleX = _album ? pad + 90 : pad;
-    CGFloat buttonWidth = _album ? 112 : 100;
-    _shuffleAll.frame = CGRectMake(lane - pad - buttonWidth, _album ? 45 : 0, buttonWidth, 44);
-    CGFloat reserved = _album ? 0 : buttonWidth + 10;
-    _heading.frame = CGRectMake(titleX, _album ? 12 : 4, MAX(0, lane - pad - titleX - reserved), 37);
-    CGFloat summaryReserve = _album ? buttonWidth + 8 : 0;
-    _summary.frame = CGRectMake(titleX, _album ? 58 : 41, MAX(0, lane - pad - titleX - summaryReserve), 20);
+    CGFloat titleX = root ? pad : pad + 90;
+    CGFloat buttonWidth = root ? 100 : 112;
+    _shuffleAll.frame = CGRectMake(lane - pad - buttonWidth, root ? 0 : 45, buttonWidth, 44);
+    CGFloat reserved = root ? buttonWidth + 10 : 0;
+    _heading.frame = CGRectMake(titleX, root ? 4 : 12, MAX(0, lane - pad - titleX - reserved), 37);
+    CGFloat summaryReserve = root ? 0 : buttonWidth + 8;
+    _summary.frame = CGRectMake(titleX, root ? 41 : 58, MAX(0, lane - pad - titleX - summaryReserve), 20);
     _categories.frame = CGRectMake(MAX(pad, lane - pad - 184), 48, MIN(184, usable), 35);
-    if (!_album && width < 420 && _player.shufflePreparationStatus.length) {
+    BOOL compactStatus = _player.shufflePreparationStatus.length ||
+        (_searchTerm.length && !_items.count && !_artistMatches.count && !_loading && !_artistTask);
+    if (root && width < 420 && compactStatus) {
         _summary.frame = CGRectMake(pad, 42, usable, 18);
         top = 104;
     }
-    if (!_album && width < 420) {
-        _categories.frame = CGRectMake(pad, _player.shufflePreparationStatus.length ? 63 : 47, usable, 35);
-        _summary.hidden = !_player.shufflePreparationStatus.length;
+    if (root && width < 420) {
+        _categories.frame = CGRectMake(pad, compactStatus ? 63 : 47, usable, 35);
+        _summary.hidden = !compactStatus;
     } else {
         _summary.hidden = NO;
-        if (!_album) _summary.frame = CGRectMake(titleX, 55, MAX(0, usable - 196), 20);
+        if (root) _summary.frame = CGRectMake(titleX, 55, MAX(0, usable - 196), 20);
     }
 
+    _searchBar.hidden = !root || self.showingAlbums;
+    if (_searchBar && !_searchBar.hidden) {
+        _searchBar.frame = CGRectMake(pad, top, usable, 42);
+        _searchField.frame = CGRectMake(13, 0, MAX(0, usable - 26), 42);
+        top += 50;
+    }
     CGRect list = CGRectMake(pad, top, usable, MAX(0, bottom - top));
     if (!CGRectEqualToRect(_collection.frame, list)) {
         _collection.frame = list;
@@ -743,6 +832,8 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (void)preparePanel {
     if (_panel) return;
     _panel = [[NowPlayingController alloc] initWithPlayer:_player client:_client];
+    __weak LibraryController *weakSelf = self;
+    _panel.onShowArtist = ^(NSDictionary *artist) { [weakSelf openAlbum:nil artist:artist]; };
     [self addChildViewController:_panel];
     [self.view addSubview:_panel.view];
     [_panel didMoveToParentViewController:self];
@@ -766,16 +857,16 @@ static NSString *ItemDuration(NSDictionary *item) {
     ++_shuffleVersion;
     _shuffleTracks = nil;
     _shuffleIDs = nil;
-    [_shuffleAll setTitle:_album ? @"Shuffle Album" : @"Shuffle All" forState:UIControlStateNormal];
+    [_shuffleAll setTitle:[self shuffleTitle] forState:UIControlStateNormal];
     _shuffleAll.accessibilityValue = nil;
     _player.shufflePreparationStatus = nil;
-    _summary.text = _album ? TrackArtist(_album) : @"Jellyfin library";
+    _summary.text = [self librarySubtitle];
     [self.view setNeedsLayout];
 }
 
 - (void)loadShufflePage:(NSUInteger)offset version:(NSUInteger)version {
     __weak LibraryController *weakSelf = self;
-    [_client loadShuffleItemsForParent:JFString(_album[@"Id"]) offset:offset
+    [_client loadShuffleItemsForParent:JFString(_album[@"Id"]) artistID:JFString(_artistGroup[@"Id"]) offset:offset
         completion:^(NSArray *items, BOOL hasMore, NSError *error) {
         LibraryController *controller = weakSelf;
         if (!controller || version != controller->_shuffleVersion) return;
@@ -796,6 +887,8 @@ static NSString *ItemDuration(NSDictionary *item) {
 
             // Retain only the metadata playback and Now Playing need for large libraries.
             NSMutableDictionary *track = CopyPresentFields(item, keys);
+            NSDictionary *artist = TrackArtistItem(item);
+            if (artist) track[@"ArtistItems"] = @[CopyPresentFields(artist, @[@"Id", @"Name"])];
             NSDictionary *source = JFPrimaryMediaSource(item);
             NSDictionary *audio = JFAudioStream(item);
             if (source || audio) {
@@ -827,29 +920,92 @@ static NSString *ItemDuration(NSDictionary *item) {
     }];
 }
 
-- (void)reloadLibrary {
+- (NSString *)librarySubtitle {
+    if (_album) return TrackArtist(_album);
+    return _artistGroup ? @"Artist tracks" : (_searchTerm.length ? @"Search results" : @"Jellyfin library");
+}
+
+- (void)cancelPageRequests {
     ++_requestVersion;
+    [_pageTask cancel];
+    [_artistTask cancel];
+    _pageTask = _artistTask = nil;
+}
+
+- (void)searchChanged {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reloadLibrary) object:nil];
+    [self cancelPageRequests];
+    _loading = YES;
+    _footer.enabled = NO;
+    [_footer setTitle:@"Searching…" forState:UIControlStateNormal];
+    [_items removeAllObjects];
+    _artistMatches = nil;
+    [_collection reloadData];
+    [self.view setNeedsLayout];
+    NSTimeInterval delay = _searchField.text.length ? 0.35 : 0;
+    [self performSelector:@selector(reloadLibrary) withObject:nil afterDelay:delay];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    [field resignFirstResponder];
+    if (_loading && !_pageTask) [self reloadLibrary];
+    return YES;
+}
+
+- (void)reloadLibrary {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reloadLibrary) object:nil];
+    [self cancelPageRequests];
     _hasMore = YES;
     _loading = NO;
     [_items removeAllObjects];
-    _heading.text = _album ? (JFString(_album[@"Name"]) ?: @"Album") : (self.showingAlbums ? @"Albums" : @"Tracks");
-    _summary.text = _player.shufflePreparationStatus ?: (_album ? TrackArtist(_album) : @"Jellyfin library");
+    _artistMatches = nil;
+    if (self.showingAlbums) [_searchField resignFirstResponder];
+    _searchTerm = self.isLibraryRoot && !self.showingAlbums ?
+        [_searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
+    NSDictionary *group = _album ?: _artistGroup;
+    _heading.text = group ? (JFString(group[@"Name"]) ?: self.title) : (self.showingAlbums ? @"Albums" : @"Tracks");
+    _summary.text = _player.shufflePreparationStatus ?: [self librarySubtitle];
     [_collection setContentOffset:CGPointZero];
     [_layout invalidateLayout];
     [_collection reloadData];
+    if (_searchTerm.length) [self searchArtistMatches];
     [self loadPage];
+}
+
+- (void)searchArtistMatches {
+    NSUInteger version = _requestVersion;
+    _artistTask = [_client loadArtistsMatching:_searchTerm completion:^(NSArray *artists, BOOL hasMore, NSError *error) {
+        if (version != self->_requestVersion) return;
+        self->_artistTask = nil;
+        self->_artistMatches = artists;
+        [self->_collection reloadData];
+        [self updateEmptyMessage];
+    }];
+}
+
+- (void)updateEmptyMessage {
+    if (_player.shufflePreparationStatus.length || _loading || _artistTask) return;
+    if (!_items.count && !_artistMatches.count) {
+        _summary.text = _searchTerm.length ? @"No tracks or artists found" :
+            (self.showingAlbums ? @"No albums found" : @"No tracks found");
+    } else {
+        _summary.text = [self librarySubtitle];
+    }
+    [self.view setNeedsLayout];
 }
 
 - (void)loadPage {
     if (_loading || !_hasMore) return;
     _loading = YES;
-    [_footer setTitle:@"Loading…" forState:UIControlStateNormal];
+    [_footer setTitle:_searchTerm.length ? @"Searching…" : @"Loading…" forState:UIControlStateNormal];
     _footer.enabled = NO;
     [self.view setNeedsLayout];
     NSUInteger version = _requestVersion;
-    [_client loadItemsOfType:self.showingAlbums ? @"MusicAlbum" : @"Audio" parent:JFString(_album[@"Id"])
+    _pageTask = [_client loadItemsOfType:self.showingAlbums ? @"MusicAlbum" : @"Audio"
+        parent:JFString(_album[@"Id"]) artistID:JFString(_artistGroup[@"Id"]) searchTerm:_searchTerm
         offset:_items.count completion:^(NSArray *items, BOOL hasMore, NSError *error) {
         if (version != self->_requestVersion) return;
+        self->_pageTask = nil;
         self->_loading = NO;
         [self->_refresh endRefreshing];
         self->_footer.enabled = YES;
@@ -861,15 +1017,15 @@ static NSString *ItemDuration(NSDictionary *item) {
         self->_hasMore = hasMore;
         [self->_items addObjectsFromArray:items];
         [self->_footer setTitle:@"Load More" forState:UIControlStateNormal];
-        if (!self->_items.count && !self->_player.shufflePreparationStatus.length) {
-            self->_summary.text = self.showingAlbums ? @"No albums found" : @"No tracks found";
-        }
+        [self updateEmptyMessage];
         [self->_collection reloadData];
         [self.view setNeedsLayout];
     }];
 }
 
-- (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section { return _items.count; }
+- (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
+    return _artistMatches.count + _items.count;
+}
 
 - (CGSize)collectionView:(UICollectionView *)view layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)path {
     CGFloat width = CGRectGetWidth(view.bounds);
@@ -881,21 +1037,36 @@ static NSString *ItemDuration(NSDictionary *item) {
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     TrackCell *cell = [view dequeueReusableCellWithReuseIdentifier:@"Item" forIndexPath:indexPath];
-    [cell configure:_items[indexPath.item] client:_client grid:self.showingAlbums];
+    NSUInteger index = indexPath.item;
+    NSDictionary *item = index < _artistMatches.count ? _artistMatches[index] : _items[index - _artistMatches.count];
+    [cell configure:item client:_client grid:self.showingAlbums];
     return cell;
+}
+
+- (void)openAlbum:(NSDictionary *)album artist:(NSDictionary *)artist {
+    [self cancelShuffle];
+    [_searchField resignFirstResponder];
+    LibraryController *group = [[LibraryController alloc] initWithClient:_client player:_player album:album artist:artist];
+    group.onShowPlayer = self.onShowPlayer;
+    [self.navigationController pushViewController:group animated:YES];
 }
 
 - (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     [view deselectItemAtIndexPath:indexPath animated:YES];
-    if (self.showingAlbums) {
-        [self cancelShuffle];
-        LibraryController *album = [[LibraryController alloc] initWithClient:_client player:_player album:_items[indexPath.item]];
-        album.onShowPlayer = self.onShowPlayer;
-        [self.navigationController pushViewController:album animated:YES];
+    NSUInteger index = indexPath.item;
+    if (index < _artistMatches.count) {
+        [self openAlbum:nil artist:_artistMatches[index]];
         return;
     }
+    index -= _artistMatches.count;
+    if (index >= _items.count) return;
+    if (self.showingAlbums) {
+        [self openAlbum:_items[index] artist:nil];
+        return;
+    }
+    [_searchField resignFirstResponder];
     [self cancelShuffle];
-    [_player playTracks:_items startingAt:indexPath.item];
+    [_player playTracks:_items startingAt:index];
     [self updatePlayer];
 }
 @end
@@ -968,7 +1139,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _player.onChange = ^{ [weakSelf updateTrack]; };
     _player.onError = ^(NSString *error) { [weakSelf showPlaybackError:error]; };
 
-    LibraryController *library = [[LibraryController alloc] initWithClient:client player:_player album:nil];
+    LibraryController *library = [[LibraryController alloc] initWithClient:client player:_player album:nil artist:nil];
     library.onSignOut = ^{ [weakSelf signOut]; };
     library.onShowPlayer = ^{ [weakSelf showPlayer]; };
     [self setRootController:library];
@@ -977,8 +1148,17 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (void)showPlayer {
     if ([_navigation.topViewController isKindOfClass:[NowPlayingController class]]) return;
     NowPlayingController *controller = [[NowPlayingController alloc] initWithPlayer:_player client:_client];
+    __weak AppDelegate *weakSelf = self;
+    controller.onShowArtist = ^(NSDictionary *artist) { [weakSelf openArtist:artist]; };
     _nowPlaying = controller;
     [_navigation pushViewController:controller animated:YES];
+}
+
+- (void)openArtist:(NSDictionary *)artist {
+    LibraryController *library = [[LibraryController alloc] initWithClient:_client player:_player album:nil artist:artist];
+    __weak AppDelegate *weakSelf = self;
+    library.onShowPlayer = ^{ [weakSelf showPlayer]; };
+    [_navigation pushViewController:library animated:YES];
 }
 
 - (void)updateTrack {

@@ -209,10 +209,11 @@ static NSDictionary *SessionKeychainQuery(void) {
     [request setValue:authorization forHTTPHeaderField:@"Authorization"];
 }
 
-- (void)requestPath:(NSString *)path query:(NSArray *)query body:(NSDictionary *)body
+- (NSURLSessionDataTask *)requestPath:(NSString *)path query:(NSArray *)query body:(NSDictionary *)body
          completion:(void (^)(NSDictionary *, NSError *))completion {
     NSURLComponents *parts = [self componentsForPath:path];
     parts.queryItems = query;
+    parts.percentEncodedQuery = [parts.percentEncodedQuery stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
     [self authorizeRequest:request];
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
@@ -222,7 +223,7 @@ static NSDictionary *SessionKeychainQuery(void) {
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     }
     NSString *requestToken = self.token;
-    [[[self session] dataTaskWithRequest:request
+    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request
                       completionHandler:^(NSData *data, NSURLResponse *response, NSError *networkError) {
         NSError *error = networkError;
         NSDictionary *result = nil;
@@ -250,7 +251,9 @@ static NSDictionary *SessionKeychainQuery(void) {
             }
             completion(result, error);
         });
-    }] resume];
+    }];
+    [task resume];
+    return task;
 }
 
 - (void)signInAs:(NSString *)username password:(NSString *)password completion:(void (^)(NSError *))completion {
@@ -274,17 +277,32 @@ static NSDictionary *SessionKeychainQuery(void) {
     }];
 }
 
-- (void)loadItemsOfType:(NSString *)type parent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
-    [self loadItemsOfType:type parent:parent offset:offset limit:JFPageSize mediaFields:@"MediaSources,MediaStreams" completion:completion];
+- (NSURLSessionDataTask *)loadItemsOfType:(NSString *)type parent:(NSString *)parent artistID:(NSString *)artistID
+                              searchTerm:(NSString *)searchTerm offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
+    return [self loadItemsOfType:type parent:parent artistID:artistID searchTerm:searchTerm offset:offset
+                          limit:JFPageSize mediaFields:@"MediaSources,MediaStreams" completion:completion];
 }
 
-- (void)loadShuffleItemsForParent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
+- (NSURLSessionDataTask *)loadArtistsMatching:(NSString *)searchTerm completion:(JFItemsCompletion)completion {
+    NSArray *query = @[[NSURLQueryItem queryItemWithName:@"userId" value:self.userID],
+                       [NSURLQueryItem queryItemWithName:@"searchTerm" value:searchTerm],
+                       [NSURLQueryItem queryItemWithName:@"includeItemTypes" value:@"Audio"],
+                       [NSURLQueryItem queryItemWithName:@"enableUserData" value:@"false"],
+                       [NSURLQueryItem queryItemWithName:@"enableTotalRecordCount" value:@"false"],
+                       [NSURLQueryItem queryItemWithName:@"limit" value:@"12"]];
+    return [self loadPageAtPath:@"/Artists" query:query offset:0 limit:12 completion:completion];
+}
+
+- (void)loadShuffleItemsForParent:(NSString *)parent artistID:(NSString *)artistID
+                           offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
     NSUInteger limit = UsesSmallMemoryBudget() ? JFPageSize : JFShufflePageSize;
-    [self loadItemsOfType:@"Audio" parent:parent offset:offset limit:limit mediaFields:@"MediaSources" completion:completion];
+    [self loadItemsOfType:@"Audio" parent:parent artistID:artistID searchTerm:nil offset:offset
+                   limit:limit mediaFields:@"MediaSources" completion:completion];
 }
 
-- (void)loadItemsOfType:(NSString *)type parent:(NSString *)parent offset:(NSUInteger)offset
-                 limit:(NSUInteger)limit mediaFields:(NSString *)mediaFields completion:(JFItemsCompletion)completion {
+- (NSURLSessionDataTask *)loadItemsOfType:(NSString *)type parent:(NSString *)parent artistID:(NSString *)artistID
+                              searchTerm:(NSString *)searchTerm offset:(NSUInteger)offset limit:(NSUInteger)limit
+                             mediaFields:(NSString *)mediaFields completion:(JFItemsCompletion)completion {
     NSString *sort = parent.length ? @"ParentIndexNumber,IndexNumber,SortName" : @"SortName";
     NSMutableArray *query = [NSMutableArray arrayWithArray:@[
         [NSURLQueryItem queryItemWithName:@"userId" value:self.userID],
@@ -300,13 +318,16 @@ static NSDictionary *SessionKeychainQuery(void) {
         [NSURLQueryItem queryItemWithName:@"startIndex" value:[@(offset) stringValue]],
         [NSURLQueryItem queryItemWithName:@"limit" value:[@(limit) stringValue]]
     ]];
-    if (parent.length) {
-        [query addObject:[NSURLQueryItem queryItemWithName:@"parentId" value:parent]];
-    }
-    if ([type isEqualToString:@"Audio"]) {
-        [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:mediaFields]];
-    }
-    [self requestPath:@"/Items" query:query body:nil completion:^(NSDictionary *json, NSError *error) {
+    if (parent.length) [query addObject:[NSURLQueryItem queryItemWithName:@"parentId" value:parent]];
+    if (artistID.length) [query addObject:[NSURLQueryItem queryItemWithName:@"artistIds" value:artistID]];
+    if (searchTerm.length) [query addObject:[NSURLQueryItem queryItemWithName:@"searchTerm" value:searchTerm]];
+    if ([type isEqualToString:@"Audio"]) [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:mediaFields]];
+    return [self loadPageAtPath:@"/Items" query:query offset:offset limit:limit completion:completion];
+}
+
+- (NSURLSessionDataTask *)loadPageAtPath:(NSString *)path query:(NSArray *)query offset:(NSUInteger)offset
+                                  limit:(NSUInteger)limit completion:(JFItemsCompletion)completion {
+    return [self requestPath:path query:query body:nil completion:^(NSDictionary *json, NSError *error) {
         if (error) {
             completion(nil, NO, error);
             return;
@@ -386,8 +407,10 @@ static NSDictionary *SessionKeychainQuery(void) {
     return task;
 }
 
-- (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 details:(NSString **)details {
+- (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 startingAt:(NSTimeInterval)seconds
+                 transcoding:(BOOL *)transcoding details:(NSString **)details {
     if (details) *details = nil;
+    if (transcoding) *transcoding = NO;
     NSString *itemID = JFString(track[@"Id"]);
     if (!itemID.length || [itemID rangeOfCharacterFromSet:
         [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF-"] invertedSet]].location != NSNotFound) {
@@ -412,9 +435,14 @@ static NSDictionary *SessionKeychainQuery(void) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"mp3"]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:[@(bitrateKbps * 1000) stringValue]]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioChannels" value:@"2"]];
+        if (seconds > 0) {
+            NSNumber *ticks = @((long long)(seconds * 10000000.0));
+            [query addObject:[NSURLQueryItem queryItemWithName:@"startTimeTicks" value:ticks.stringValue]];
+        }
     }
     parts.queryItems = query;
     NSURL *URL = parts.URL;
+    if (URL && transcoding) *transcoding = !direct;
     if (URL && details) {
         *details = direct ? DirectStreamDetails(track, source, container) :
             [NSString stringWithFormat:@"Transcoding  ·  MP3  ·  %lu kbps target", (unsigned long)bitrateKbps];
