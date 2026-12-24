@@ -93,7 +93,7 @@ static NSError *JFError(NSInteger code, NSString *message) {
     parts.queryItems = query;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
     NSString *authorization = [NSString stringWithFormat:
-        @"MediaBrowser Client=\"LegacyFinMusic\", Device=\"Legacy iOS\", DeviceId=\"%@\", Version=\"0.1.0\"", self.deviceID];
+        @"MediaBrowser Client=\"LegacyFinMusic\", Device=\"Legacy iOS\", DeviceId=\"%@\", Version=\"0.1.1\"", self.deviceID];
     [request setValue:authorization forHTTPHeaderField:@"X-Emby-Authorization"];
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     if (self.token.length) {

@@ -10,9 +10,11 @@ The app remembers the server address and username on the device. It keeps the pa
 
 Open **Actions → Build legacy IPA → Run workflow**, choose the main branch, and open the run once it finishes. Download the **LegacyFinMusic-armv7** artifact and extract the IPA. Pushes also run the workflow.
 
-The workflow uses a Linux runner, a pinned ARMv7 cross-toolchain, and the Theos iPhoneOS 10.3 SDK. It checks the executable for ARMv7, an iOS 8.0 deployment target, and an ad-hoc signature. Use a compatible jailbroken IPA installation method, such as the one already used for NineFin.
+The workflow uses a Linux runner, a pinned ARMv7 cross-toolchain, and the Theos iPhoneOS 12.4 SDK. It checks the executable for ARMv7, an iOS 8.0 deployment target, and a legacy ad-hoc signature with sealed bundle resources. Use a compatible jailbroken IPA installation method, such as the one already used for NineFin.
 
 For a local build on 64-bit Linux with Bash, curl, Python 3, tar, xz, zip, and unzip, run `bash scripts/build-ipa.sh`. The script downloads and verifies the toolchain and SDK archives. The IPA is written to `packages/`.
+
+The bundle signing and verification follow the [EightFin iOS 8 build](https://github.com/amorathecat1/EightFin/commit/61b014101f9d7aa7c7e0c609d0a03aab35a6a4c3). The adapted verifier is under the [MIT license](ci/LICENSE).
 
 ## First device test
 

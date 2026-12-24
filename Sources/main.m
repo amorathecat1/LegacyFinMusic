@@ -378,8 +378,6 @@ static NSString *TimeString(double seconds) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.tintColor = Accent();
-    _navigation = [UINavigationController new];
-    self.window.rootViewController = _navigation;
     [self openLogin];
     [self.window makeKeyAndVisible];
     return YES;
@@ -391,7 +389,12 @@ static NSString *TimeString(double seconds) {
     LoginController *login = [[LoginController alloc] initWithStyle:UITableViewStyleGrouped];
     __weak AppDelegate *weakSelf = self;
     login.onLogin = ^(JFClient *client) { [weakSelf openLibrary:client]; };
-    [_navigation setViewControllers:@[login] animated:_navigation.viewControllers.count > 0];
+    if (_navigation) {
+        [_navigation setViewControllers:@[login] animated:YES];
+    } else {
+        _navigation = [[UINavigationController alloc] initWithRootViewController:login];
+        self.window.rootViewController = _navigation;
+    }
 }
 
 - (void)openLibrary:(JFClient *)client {

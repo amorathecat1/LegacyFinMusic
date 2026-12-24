@@ -21,20 +21,20 @@ fetch_archive() {
 fetch_archive "$cache/ios-toolchain.tar.xz" \
     https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz \
     a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e
-fetch_archive "$cache/ios-sdk-10.3.tar.xz" \
-    https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS10.3.sdk.tar.xz \
-    bc32f1dd2a7a474bc3c74c225d2b3ad182f56f1cd1c9a432c39e83d0555acc0c
+fetch_archive "$cache/ios-sdk-12.4.tar.xz" \
+    https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS12.4.sdk.tar.xz \
+    6880a737bebc179e282aa6990c602536a2f9fe1614c4b3e0cc0a9a9a359145f7
 
 tar -xJf "$cache/ios-toolchain.tar.xz" -C "$scratch"
-tar -xJf "$cache/ios-sdk-10.3.tar.xz" -C "$scratch"
+tar -xJf "$cache/ios-sdk-12.4.tar.xz" -C "$scratch"
 tools="$scratch/linux/iphone/bin"
-sdk="$scratch/iPhoneOS10.3.sdk"
+sdk="$scratch/iPhoneOS12.4.sdk"
 export PATH="$tools:$PATH"
 
 app="$scratch/Payload/LegacyFinMusic.app"
 binary="$app/LegacyFinMusic"
 mkdir -p "$app"
-cp "$root/Resources/Info.plist" "$app/Info.plist"
+cp "$root/Resources/Info.plist" "$root"/Resources/Icon-*.png "$app/"
 printf 'APPL????' > "$app/PkgInfo"
 
 target=(-target armv7-apple-ios8.0 -isysroot "$sdk")
@@ -49,16 +49,8 @@ done
 "$tools/clang" "${target[@]}" -fuse-ld="$tools/ld" "${objects[@]}" \
     -framework Foundation -framework UIKit -framework AVFoundation -framework MediaPlayer \
     -framework CoreMedia -framework CoreGraphics -framework CFNetwork -o "$binary"
-"$tools/ldid" -S "$binary"
+"$tools/ldid" "-S$root/Resources/Signature.entitlements" "$app"
 
-[[ "$("$tools/lipo" -archs "$binary")" == armv7 ]]
-"$tools/otool" -l "$binary" > "$scratch/load-commands.txt"
-awk '
-    $1 == "cmd" { command = $2 }
-    command == "LC_VERSION_MIN_IPHONEOS" && $1 == "version" && $2 == "8.0" { deployment = 1 }
-    command == "LC_CODE_SIGNATURE" && $1 == "datasize" && $2 > 0 { signed = 1 }
-    END { exit !(deployment && signed) }
-' "$scratch/load-commands.txt"
 version="$(python3 - "$app/Info.plist" <<'PY'
 import plistlib
 import sys
@@ -74,5 +66,6 @@ PY
 ipa="LegacyFinMusic-$version-armv7.ipa"
 (cd "$scratch" && zip -qr "$ipa" Payload)
 unzip -tq "$scratch/$ipa"
+python3 "$root/ci/verify.py" "$scratch/$ipa"
 mv -f "$scratch/$ipa" "$root/packages/$ipa"
 printf 'Built packages/%s\n' "$ipa"
