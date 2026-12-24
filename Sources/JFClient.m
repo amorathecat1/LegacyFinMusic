@@ -1,0 +1,221 @@
+#import "JFClient.h"
+
+static const NSUInteger JFPageSize = 100;
+
+NSString *JFString(id value) {
+    return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
+static NSError *JFError(NSInteger code, NSString *message) {
+    return [NSError errorWithDomain:@"LegacyFinMusic.Jellyfin" code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+@interface JFRedirectPolicy : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation JFRedirectPolicy
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    NSURL *original = task.originalRequest.URL;
+    NSURL *target = request.URL;
+    NSInteger originalPort = original.port ? original.port.integerValue : ([original.scheme.lowercaseString isEqual:@"https"] ? 443 : 80);
+    NSInteger targetPort = target.port ? target.port.integerValue : ([target.scheme.lowercaseString isEqual:@"https"] ? 443 : 80);
+    BOOL sameOrigin = [original.scheme.lowercaseString isEqual:target.scheme.lowercaseString] &&
+                      [original.host.lowercaseString isEqual:target.host.lowercaseString] &&
+                      originalPort == targetPort;
+    completionHandler(sameOrigin ? request : nil);
+}
+
+@end
+
+@interface JFClient ()
+@property (nonatomic, copy) NSURL *server;
+@property (nonatomic, copy) NSString *deviceID;
+@property (nonatomic, copy) NSString *token;
+@property (nonatomic, copy) NSString *userID;
+@property (nonatomic, strong) NSURLSession *session;
+@end
+
+@implementation JFClient
+
++ (NSURL *)serverURLFromText:(NSString *)text {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSURLComponents *parts = [NSURLComponents componentsWithString:trimmed];
+    NSString *scheme = parts.scheme.lowercaseString;
+    if (!parts.host.length || parts.user || parts.password || parts.query || parts.fragment ||
+        (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"])) {
+        return nil;
+    }
+    if ([parts.host rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound ||
+        (parts.port && (parts.port.integerValue < 1 || parts.port.integerValue > 65535))) {
+        return nil;
+    }
+    return parts.URL;
+}
+
+- (instancetype)initWithServer:(NSURL *)server deviceID:(NSString *)deviceID {
+    self = [super init];
+    if (self) {
+        _server = [server copy];
+        _deviceID = [deviceID copy];
+        NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        config.timeoutIntervalForRequest = 20;
+        config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        _session = [NSURLSession sessionWithConfiguration:config delegate:[JFRedirectPolicy new] delegateQueue:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_session finishTasksAndInvalidate];
+}
+
+- (NSURLComponents *)componentsForPath:(NSString *)path {
+    NSURLComponents *parts = [NSURLComponents componentsWithURL:self.server resolvingAgainstBaseURL:NO];
+    NSString *prefix = parts.percentEncodedPath ?: @"";
+    while ([prefix hasSuffix:@"/"]) {
+        prefix = [prefix substringToIndex:prefix.length - 1];
+    }
+    parts.percentEncodedPath = [prefix stringByAppendingString:path];
+    return parts;
+}
+
+- (void)requestPath:(NSString *)path query:(NSArray *)query body:(NSDictionary *)body
+         completion:(void (^)(NSDictionary *, NSError *))completion {
+    NSURLComponents *parts = [self componentsForPath:path];
+    parts.queryItems = query;
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
+    NSString *authorization = [NSString stringWithFormat:
+        @"MediaBrowser Client=\"LegacyFinMusic\", Device=\"Legacy iOS\", DeviceId=\"%@\", Version=\"0.1.0\"", self.deviceID];
+    [request setValue:authorization forHTTPHeaderField:@"X-Emby-Authorization"];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    if (self.token.length) {
+        [request setValue:self.token forHTTPHeaderField:@"X-Emby-Token"];
+    }
+    if (body) {
+        request.HTTPMethod = @"POST";
+        request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
+    [[[self session] dataTaskWithRequest:request
+                      completionHandler:^(NSData *data, NSURLResponse *response, NSError *networkError) {
+        NSError *error = networkError;
+        NSDictionary *result = nil;
+        if (!error) {
+            NSInteger code = [(NSHTTPURLResponse *)response statusCode];
+            if (code == 401 || code == 403) {
+                NSString *message = body ? @"Jellyfin rejected the sign-in. Check your username and password."
+                                         : @"Jellyfin denied this request. Sign in again to renew your session.";
+                error = JFError(code, message);
+            } else if (code < 200 || code >= 300) {
+                error = JFError(code, [NSString stringWithFormat:@"Jellyfin returned HTTP %ld.", (long)code]);
+            } else {
+                id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+                if ([json isKindOfClass:[NSDictionary class]]) {
+                    result = json;
+                } else {
+                    error = JFError(0, @"The server returned an unexpected response. Check the Jellyfin address.");
+                }
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    }] resume];
+}
+
+- (void)signInAs:(NSString *)username password:(NSString *)password completion:(void (^)(NSError *))completion {
+    [self requestPath:@"/Users/AuthenticateByName" query:nil
+                 body:@{@"Username": username, @"Pw": password}
+           completion:^(NSDictionary *json, NSError *error) {
+        if (error) {
+            completion(error);
+            return;
+        }
+        NSDictionary *user = [json[@"User"] isKindOfClass:[NSDictionary class]] ? json[@"User"] : nil;
+        NSString *userID = JFString(user[@"Id"]);
+        NSString *token = JFString(json[@"AccessToken"]);
+        if (!userID.length || !token.length) {
+            completion(JFError(0, @"Jellyfin did not return an account and access token."));
+            return;
+        }
+        self.userID = userID;
+        self.token = token;
+        completion(nil);
+    }];
+}
+
+- (void)loadItemsOfType:(NSString *)type parent:(NSString *)parent offset:(NSUInteger)offset completion:(JFItemsCompletion)completion {
+    NSString *sort = parent.length ? @"ParentIndexNumber,IndexNumber,SortName" : @"SortName";
+    NSMutableArray *query = [NSMutableArray arrayWithArray:@[
+        [NSURLQueryItem queryItemWithName:@"userId" value:self.userID],
+        [NSURLQueryItem queryItemWithName:@"recursive" value:@"true"],
+        [NSURLQueryItem queryItemWithName:@"includeItemTypes" value:type],
+        [NSURLQueryItem queryItemWithName:@"sortBy" value:sort],
+        [NSURLQueryItem queryItemWithName:@"sortOrder" value:@"Ascending"],
+        [NSURLQueryItem queryItemWithName:@"enableImages" value:@"false"],
+        [NSURLQueryItem queryItemWithName:@"enableUserData" value:@"false"],
+        [NSURLQueryItem queryItemWithName:@"startIndex" value:[@(offset) stringValue]],
+        [NSURLQueryItem queryItemWithName:@"limit" value:[@(JFPageSize) stringValue]]
+    ]];
+    if (parent.length) {
+        [query addObject:[NSURLQueryItem queryItemWithName:@"parentId" value:parent]];
+    }
+    if ([type isEqualToString:@"Audio"]) {
+        [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"MediaSources"]];
+    }
+    [self requestPath:@"/Items" query:query body:nil completion:^(NSDictionary *json, NSError *error) {
+        if (error) {
+            completion(nil, NO, error);
+            return;
+        }
+        id items = json[@"Items"];
+        if (![items isKindOfClass:[NSArray class]]) {
+            completion(nil, NO, JFError(0, @"Jellyfin did not return a library list."));
+            return;
+        }
+        for (id item in items) {
+            if (![item isKindOfClass:[NSDictionary class]] || !JFString(item[@"Id"]).length) {
+                completion(nil, NO, JFError(0, @"Jellyfin returned an item without an ID."));
+                return;
+            }
+        }
+        NSNumber *total = [json[@"TotalRecordCount"] isKindOfClass:[NSNumber class]] ? json[@"TotalRecordCount"] : nil;
+        BOOL more = [items count] && (total ? offset + [items count] < total.unsignedIntegerValue
+                                           : [items count] == JFPageSize);
+        completion(items, more, nil);
+    }];
+}
+
+- (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 {
+    NSString *itemID = JFString(track[@"Id"]);
+    if (!itemID.length || [itemID rangeOfCharacterFromSet:
+        [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF-"] invertedSet]].location != NSNotFound) {
+        return nil;
+    }
+
+    NSArray *sources = [track[@"MediaSources"] isKindOfClass:[NSArray class]] ? track[@"MediaSources"] : nil;
+    NSDictionary *source = [sources.firstObject isKindOfClass:[NSDictionary class]] ? sources.firstObject : nil;
+    NSString *container = JFString(source[@"Container"]).lowercaseString ?: JFString(track[@"Container"]).lowercaseString;
+    BOOL direct = !forceMP3 && [@[@"mp3", @"aac", @"m4a", @"mp4", @"wav", @"aiff", @"aif", @"caf"] containsObject:container ?: @""];
+    NSString *path = [NSString stringWithFormat:@"/Audio/%@/stream.%@", itemID, direct ? container : @"mp3"];
+    NSURLComponents *parts = [self componentsForPath:path];
+    NSMutableArray *query = [NSMutableArray arrayWithArray:@[
+        [NSURLQueryItem queryItemWithName:@"static" value:direct ? @"true" : @"false"],
+        [NSURLQueryItem queryItemWithName:@"api_key" value:self.token]
+    ]];
+    NSString *sourceID = JFString(source[@"Id"]);
+    if (sourceID.length) {
+        [query addObject:[NSURLQueryItem queryItemWithName:@"mediaSourceId" value:sourceID]];
+    }
+    if (!direct) {
+        [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"mp3"]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:@"192000"]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"audioChannels" value:@"2"]];
+    }
+    parts.queryItems = query;
+    return parts.URL;
+}
+
+@end
