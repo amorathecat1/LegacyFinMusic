@@ -1,6 +1,6 @@
 # LegacyFinMusic
 
-A native Jellyfin music client for ARMv7 iPhones and iPads running iOS 8.0 or iOS 9.x. It uses UIKit and AVPlayer. It is an independent project inspired by Finamp.
+A native Jellyfin music client for ARMv7 iPhones and iPads running iOS 8.0 or iOS 9.x. It uses UIKit and AVPlayer. It is an independent project inspired by [Finamp](https://github.com/finamp-app/finamp).
 
 The first version signs in to Jellyfin, browses albums and songs, and plays a queue from the loaded songs. Supported audio containers are streamed directly when possible. Jellyfin transcodes other tracks to MP3. Now Playing includes previous, next, pause, and seeking when the stream is seekable. It is set up for background playback and system media controls.
 
@@ -17,3 +17,7 @@ For a local build on 64-bit Linux with Bash, curl, Python 3, tar, xz, zip, and u
 ## First device test
 
 On iOS 8.4.1 and iOS 9.3.5, sign in and open an album. Play an MP3 and a FLAC track from your own Jellyfin library. Verify that the first plays directly and that Jellyfin transcodes the FLAC to MP3. Lock the screen and check that audio continues, then try pause, next, and automatic advancement. For an album with more than 100 tracks, load the pages you want in the queue before selecting the starting track.
+
+## License
+
+LegacyFinMusic is available under the [Mozilla Public License 2.0](LICENSE). The build downloads its toolchain and SDK separately under their respective terms.
