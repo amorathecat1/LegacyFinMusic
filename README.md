@@ -2,7 +2,7 @@
 
 A native Jellyfin music client for ARMv7 iPhones and iPads running iOS 8.0 or iOS 9.x. It uses UIKit and AVPlayer. It is an independent project inspired by [Finamp](https://github.com/finamp-app/finamp).
 
-The first version signs in to Jellyfin, browses albums and songs, and plays a queue from the loaded songs. Supported audio containers are streamed directly when possible. Jellyfin transcodes other tracks to MP3. Now Playing includes previous, next, pause, and seeking when the stream is seekable. It is set up for background playback and system media controls.
+Browse cover art in the album grid or scroll through the track list. The mini-player keeps playback controls available while browsing, and a landscape iPad can show Now Playing next to the library. Tap a track to play it and queue the remaining loaded tracks. Supported audio containers are streamed directly when possible. Jellyfin transcodes other tracks to MP3. Now Playing includes previous, next, pause, and seeking when the stream is seekable. It is set up for background playback and system media controls.
 
 The app remembers the server address and username on the device. It keeps the password and access token out of persistent local storage. Sign in again after relaunching. HTTPS uses the device's certificate validation. An explicitly entered HTTP address is intended for a trusted local network.
 

@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 #import "JFClient.h"
+#import <UIKit/UIKit.h>
+#import <ImageIO/ImageIO.h>
 
 static const NSUInteger JFPageSize = 100;
 
@@ -41,6 +43,7 @@ static NSError *JFError(NSInteger code, NSString *message) {
 @property (nonatomic, copy) NSString *token;
 @property (nonatomic, copy) NSString *userID;
 @property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSCache *artwork;
 @end
 
 @implementation JFClient
@@ -67,6 +70,10 @@ static NSError *JFError(NSInteger code, NSString *message) {
         _deviceID = [deviceID copy];
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         config.timeoutIntervalForRequest = 20;
+        config.HTTPMaximumConnectionsPerHost = 4;
+        _artwork = [NSCache new];
+        _artwork.totalCostLimit = 18 * 1024 * 1024;
+        _artwork.countLimit = 160;
         config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         _session = [NSURLSession sessionWithConfiguration:config delegate:[JFRedirectPolicy new] delegateQueue:nil];
     }
@@ -87,11 +94,7 @@ static NSError *JFError(NSInteger code, NSString *message) {
     return parts;
 }
 
-- (void)requestPath:(NSString *)path query:(NSArray *)query body:(NSDictionary *)body
-         completion:(void (^)(NSDictionary *, NSError *))completion {
-    NSURLComponents *parts = [self componentsForPath:path];
-    parts.queryItems = query;
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
+- (void)authorizeRequest:(NSMutableURLRequest *)request {
     NSString *version = JFString([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     NSString *authorization = [NSString stringWithFormat:
         @"MediaBrowser Client=\"LegacyFinMusic\", Device=\"Legacy iOS\", DeviceId=\"%@\", Version=\"%@\"",
@@ -100,6 +103,14 @@ static NSError *JFError(NSInteger code, NSString *message) {
         authorization = [authorization stringByAppendingFormat:@", Token=\"%@\"", self.token];
     }
     [request setValue:authorization forHTTPHeaderField:@"Authorization"];
+}
+
+- (void)requestPath:(NSString *)path query:(NSArray *)query body:(NSDictionary *)body
+         completion:(void (^)(NSDictionary *, NSError *))completion {
+    NSURLComponents *parts = [self componentsForPath:path];
+    parts.queryItems = query;
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
+    [self authorizeRequest:request];
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     if (body) {
         request.HTTPMethod = @"POST";
@@ -160,7 +171,9 @@ static NSError *JFError(NSInteger code, NSString *message) {
         [NSURLQueryItem queryItemWithName:@"includeItemTypes" value:type],
         [NSURLQueryItem queryItemWithName:@"sortBy" value:sort],
         [NSURLQueryItem queryItemWithName:@"sortOrder" value:@"Ascending"],
-        [NSURLQueryItem queryItemWithName:@"enableImages" value:@"false"],
+        [NSURLQueryItem queryItemWithName:@"enableImages" value:@"true"],
+        [NSURLQueryItem queryItemWithName:@"imageTypeLimit" value:@"1"],
+        [NSURLQueryItem queryItemWithName:@"enableImageTypes" value:@"Primary"],
         [NSURLQueryItem queryItemWithName:@"enableUserData" value:@"false"],
         [NSURLQueryItem queryItemWithName:@"startIndex" value:[@(offset) stringValue]],
         [NSURLQueryItem queryItemWithName:@"limit" value:[@(JFPageSize) stringValue]]
@@ -192,6 +205,63 @@ static NSError *JFError(NSInteger code, NSString *message) {
                                            : [items count] == JFPageSize);
         completion(items, more, nil);
     }];
+}
+
+- (NSURLSessionDataTask *)loadArtworkForItem:(NSDictionary *)item size:(NSUInteger)size
+                                   completion:(void (^)(UIImage *))completion {
+    NSDictionary *tags = [item[@"ImageTags"] isKindOfClass:[NSDictionary class]] ? item[@"ImageTags"] : nil;
+    NSString *tag = JFString(tags[@"Primary"]);
+    NSString *itemID = JFString(item[@"Id"]);
+    if (!tag.length && JFString(item[@"AlbumId"]).length) {
+        itemID = item[@"AlbumId"];
+        tag = JFString(item[@"AlbumPrimaryImageTag"]);
+    }
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF-"] invertedSet];
+    if (!itemID.length || [itemID rangeOfCharacterFromSet:invalid].location != NSNotFound ||
+        (!tag.length && !JFString(item[@"AlbumId"]).length)) {
+        completion(nil);
+        return nil;
+    }
+
+    NSString *key = [NSString stringWithFormat:@"%@:%@:%lu", itemID, tag ?: @"", (unsigned long)size];
+    id cached = [self.artwork objectForKey:key];
+    if (cached) {
+        completion(cached == [NSNull null] ? nil : cached);
+        return nil;
+    }
+    NSURLComponents *parts = [self componentsForPath:[NSString stringWithFormat:@"/Items/%@/Images/Primary", itemID]];
+    NSString *side = [@(size) stringValue];
+    parts.queryItems = @[[NSURLQueryItem queryItemWithName:@"maxWidth" value:side],
+                         [NSURLQueryItem queryItemWithName:@"maxHeight" value:side],
+                         [NSURLQueryItem queryItemWithName:@"quality" value:@"85"]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
+    [self authorizeRequest:request];
+    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+        if (error.code == NSURLErrorCancelled) return;
+        UIImage *image = nil;
+        if (status == 200 && data.length && data.length <= 4 * 1024 * 1024) {
+            CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+            if (source) {
+                NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                    (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                    (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(size)};
+                CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+                if (thumbnail) {
+                    image = [UIImage imageWithCGImage:thumbnail];
+                    [self.artwork setObject:image forKey:key cost:CGImageGetBytesPerRow(thumbnail) * CGImageGetHeight(thumbnail)];
+                    CGImageRelease(thumbnail);
+                }
+                CFRelease(source);
+            }
+        } else if (status == 404) {
+            [self.artwork setObject:[NSNull null] forKey:key];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(image); });
+    }];
+    [task resume];
+    return task;
 }
 
 - (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 {

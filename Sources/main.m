@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "JFClient.h"
 #import "LFMusicPlayer.h"
 
 static UIColor *Accent(void) {
-    return [UIColor colorWithRed:0.09 green:0.41 blue:0.38 alpha:1.0];
+    return [UIColor colorWithRed:0.37 green:0.88 blue:0.79 alpha:1.0];
 }
 
 static void ShowError(UIViewController *controller, NSString *title, NSString *message) {
@@ -18,16 +19,6 @@ static void ShowError(UIViewController *controller, NSString *title, NSString *m
     [controller presentViewController:alert animated:YES completion:nil];
 }
 
-static UILabel *MessageLabel(NSString *message) {
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 64)];
-    label.text = message;
-    label.textAlignment = NSTextAlignmentCenter;
-    label.textColor = [UIColor darkGrayColor];
-    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    label.numberOfLines = 0;
-    return label;
-}
-
 static NSString *TrackArtist(NSDictionary *track) {
     NSArray *artists = [track[@"Artists"] isKindOfClass:[NSArray class]] ? track[@"Artists"] : nil;
     NSMutableArray *names = [NSMutableArray array];
@@ -35,6 +26,29 @@ static NSString *TrackArtist(NSDictionary *track) {
         if (JFString(artist).length) [names addObject:artist];
     }
     return names.count ? [names componentsJoinedByString:@", "] : JFString(track[@"AlbumArtist"]);
+}
+
+static UIColor *Background(void) { return [UIColor colorWithRed:0.05 green:0.08 blue:0.10 alpha:1]; }
+static UIColor *Surface(void) { return [UIColor colorWithRed:0.09 green:0.14 blue:0.17 alpha:1]; }
+static UIColor *Border(void) { return [UIColor colorWithRed:0.16 green:0.23 blue:0.27 alpha:1]; }
+static UIColor *Ink(void) { return [UIColor colorWithRed:0.94 green:0.97 blue:0.97 alpha:1]; }
+static UIColor *Muted(void) { return [UIColor colorWithRed:0.61 green:0.70 blue:0.74 alpha:1]; }
+
+static UILabel *Label(CGFloat size, BOOL bold, UIColor *color) {
+    UILabel *label = [UILabel new];
+    label.font = bold ? [UIFont boldSystemFontOfSize:size] : [UIFont systemFontOfSize:size];
+    label.textColor = color;
+    return label;
+}
+
+static UIButton *Action(NSString *title, id target, SEL action) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:Accent() forState:UIControlStateNormal];
+    [button setTitleColor:Muted() forState:UIControlStateDisabled];
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
 }
 
 @interface LoginController : UITableViewController <UITextFieldDelegate>
@@ -48,14 +62,37 @@ static NSString *TrackArtist(NSDictionary *track) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Jellyfin Sign In";
+    self.title = @"Sign In";
+    self.tableView.backgroundColor = Background();
+    self.tableView.separatorColor = Border();
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 136)];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon-60"]];
+    icon.frame = CGRectMake(18, 32, 62, 62);
+    icon.layer.cornerRadius = 13;
+    icon.clipsToBounds = YES;
+    UILabel *brand = Label(26, YES, Ink());
+    brand.frame = CGRectMake(94, 32, 214, 31);
+    brand.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    brand.text = @"LegacyFinMusic";
+    UILabel *sub = Label(14, NO, Muted());
+    sub.frame = CGRectMake(95, 70, 215, 22);
+    sub.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    sub.text = @"Connect to Jellyfin";
+    [header addSubview:icon];
+    [header addSubview:brand];
+    [header addSubview:sub];
+    self.tableView.tableHeaderView = header;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSArray *labels = @[@"Server URL", @"Username", @"Password"];
     NSArray *values = @[[defaults stringForKey:@"Server"] ?: @"", [defaults stringForKey:@"Username"] ?: @"", @""];
     NSMutableArray *fields = [NSMutableArray array];
     for (NSUInteger index = 0; index < labels.count; index++) {
         UITextField *field = [UITextField new];
-        field.placeholder = labels[index];
+        field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:labels[index]
+            attributes:@{NSForegroundColorAttributeName: Muted()}];
+        field.textColor = Ink();
+        field.keyboardAppearance = UIKeyboardAppearanceDark;
         field.accessibilityLabel = labels[index];
         field.text = values[index];
         field.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -80,6 +117,7 @@ static NSString *TrackArtist(NSDictionary *track) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.backgroundColor = Surface();
     UITextField *field = _fields[indexPath.row];
     field.frame = CGRectInset(cell.contentView.bounds, 16, 2);
     field.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -149,8 +187,263 @@ static NSString *TrackArtist(NSDictionary *track) {
 
 @end
 
-@interface LibraryController : UITableViewController
+static NSString *TimeString(double seconds) {
+    NSInteger whole = (NSInteger)MAX(0, seconds);
+    return [NSString stringWithFormat:@"%ld:%02ld", (long)(whole / 60), (long)(whole % 60)];
+}
+
+static NSString *ItemDuration(NSDictionary *item) {
+    id ticks = item[@"RunTimeTicks"];
+    return [ticks isKindOfClass:[NSNumber class]] && [ticks doubleValue] > 0
+        ? TimeString([ticks doubleValue] / 10000000.0) : @"";
+}
+
+@interface LFArtworkView : UIView
+- (void)showItem:(NSDictionary *)item client:(JFClient *)client size:(NSUInteger)size;
+@end
+
+@implementation LFArtworkView {
+    UIImageView *_image;
+    UILabel *_placeholder;
+    NSURLSessionDataTask *_task;
+    NSUInteger _generation;
+    NSString *_itemID;
+}
+
+- (instancetype)init {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        self.backgroundColor = Border();
+        self.clipsToBounds = YES;
+        self.layer.cornerRadius = 9;
+        _placeholder = Label(20, YES, Muted());
+        _placeholder.text = @"♪";
+        _placeholder.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_placeholder];
+        _image = [UIImageView new];
+        _image.contentMode = UIViewContentModeScaleAspectFill;
+        [self addSubview:_image];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _image.frame = self.bounds;
+    _placeholder.frame = self.bounds;
+    _placeholder.font = [UIFont boldSystemFontOfSize:MAX(16, CGRectGetWidth(self.bounds) * 0.30)];
+}
+
+- (void)showItem:(NSDictionary *)item client:(JFClient *)client size:(NSUInteger)size {
+    NSString *itemID = JFString(item[@"Id"]);
+    if ([_itemID isEqualToString:itemID]) return;
+    _itemID = [itemID copy];
+    ++_generation;
+    [_task cancel];
+    _task = nil;
+    _image.image = nil;
+    _placeholder.hidden = NO;
+    if (!itemID.length) return;
+    NSUInteger generation = _generation;
+    __weak LFArtworkView *weakSelf = self;
+    _task = [client loadArtworkForItem:item size:size completion:^(UIImage *image) {
+        LFArtworkView *view = weakSelf;
+        if (!view || view->_generation != generation) return;
+        view->_image.image = image;
+        view->_placeholder.hidden = image != nil;
+    }];
+}
+
+- (void)dealloc { [_task cancel]; }
+@end
+
+@interface TrackCell : UICollectionViewCell
+- (void)configure:(NSDictionary *)item client:(JFClient *)client grid:(BOOL)grid;
+@end
+
+@implementation TrackCell {
+    LFArtworkView *_art;
+    UILabel *_title;
+    UILabel *_artist;
+    UILabel *_duration;
+    BOOL _grid;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.contentView.layer.cornerRadius = 10;
+        self.contentView.clipsToBounds = YES;
+        _art = [LFArtworkView new];
+        _title = Label(16, YES, Ink());
+        _artist = Label(13, NO, Muted());
+        _duration = Label(13, NO, Muted());
+        _duration.textAlignment = NSTextAlignmentRight;
+        for (UIView *subview in @[_art, _title, _artist, _duration]) {
+            [self.contentView addSubview:subview];
+        }
+        self.isAccessibilityElement = YES;
+        self.accessibilityTraits = UIAccessibilityTraitButton;
+    }
+    return self;
+}
+
+- (void)configure:(NSDictionary *)item client:(JFClient *)client grid:(BOOL)grid {
+    _grid = grid;
+    _title.text = JFString(item[@"Name"]) ?: @"Untitled";
+    _artist.text = TrackArtist(item);
+    _duration.text = grid ? @"" : ItemDuration(item);
+    self.accessibilityLabel = _artist.text.length ? [NSString stringWithFormat:@"%@, %@", _title.text, _artist.text] : _title.text;
+    self.accessibilityValue = _duration.text;
+    [_art showItem:item client:client size:grid ? 384 : 112];
+    [self setHighlighted:NO];
+    [self setNeedsLayout];
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.contentView.backgroundColor = highlighted ? Border() : Surface();
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    [_art showItem:nil client:nil size:0];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = CGRectGetWidth(self.contentView.bounds);
+    if (_grid) {
+        _art.frame = CGRectMake(0, 0, w, w);
+        _title.frame = CGRectMake(10, w + 6, w - 20, 20);
+        _artist.frame = CGRectMake(10, w + 26, w - 20, 17);
+        _duration.frame = CGRectZero;
+    } else {
+        CGFloat tail = _duration.text.length ? 58 : 10;
+        _art.frame = CGRectMake(8, 8, 48, 48);
+        _title.frame = CGRectMake(68, 10, MAX(0, w - 68 - tail), 21);
+        _artist.frame = CGRectMake(68, 33, MAX(0, w - 68 - tail), 17);
+        _duration.frame = CGRectMake(w - 54, 18, 42, 28);
+    }
+}
+@end
+
+@interface NowPlayingController : UIViewController
+- (instancetype)initWithPlayer:(LFMusicPlayer *)player client:(JFClient *)client;
+- (void)updateTrack;
+@end
+
+@implementation NowPlayingController {
+    LFMusicPlayer *_player;
+    JFClient *_client;
+    LFArtworkView *_art;
+    UILabel *_titleLabel;
+    UILabel *_artist;
+    UILabel *_album;
+    UILabel *_elapsed;
+    UILabel *_duration;
+    UISlider *_seek;
+    UIButton *_previous;
+    UIButton *_toggle;
+    UIButton *_next;
+}
+
+- (instancetype)initWithPlayer:(LFMusicPlayer *)player client:(JFClient *)client {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _player = player;
+        _client = client;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Now Playing";
+    self.view.backgroundColor = Surface();
+    self.view.layer.cornerRadius = 13;
+    self.view.clipsToBounds = YES;
+    _art = [LFArtworkView new];
+    _titleLabel = Label(25, YES, Ink());
+    _artist = Label(16, NO, Accent());
+    _album = Label(14, NO, Muted());
+    for (UILabel *label in @[_titleLabel, _artist, _album]) label.textAlignment = NSTextAlignmentCenter;
+    _elapsed = Label(12, NO, Muted());
+    _duration = Label(12, NO, Muted());
+    _duration.textAlignment = NSTextAlignmentRight;
+    _seek = [UISlider new];
+    _seek.continuous = NO;
+    _seek.minimumTrackTintColor = Accent();
+    _seek.maximumTrackTintColor = Border();
+    _seek.accessibilityLabel = @"Playback position";
+    [_seek addTarget:self action:@selector(seek:) forControlEvents:UIControlEventValueChanged];
+
+    _previous = Action(@"‹‹", _player, @selector(previous));
+    _previous.accessibilityLabel = @"Previous track";
+    _next = Action(@"››", _player, @selector(next));
+    _next.accessibilityLabel = @"Next track";
+    _toggle = Action(@"Play", _player, @selector(toggle));
+    _toggle.backgroundColor = Accent();
+    _toggle.layer.cornerRadius = 15;
+    [_toggle setTitleColor:Background() forState:UIControlStateNormal];
+    _previous.titleLabel.font = _next.titleLabel.font = [UIFont boldSystemFontOfSize:27];
+
+    for (UIView *view in @[_art, _titleLabel, _artist, _album, _elapsed, _duration, _seek, _previous, _toggle, _next]) {
+        [self.view addSubview:view];
+    }
+    [self updateTrack];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = CGRectGetWidth(self.view.bounds);
+    CGFloat h = CGRectGetHeight(self.view.bounds);
+    BOOL side = w > 520 && w > h;
+    CGFloat controlWidth = MIN(side ? w * 0.48 - 28 : w - 40, 380);
+    CGFloat artSize = MAX(72, MIN(side ? MIN(w * 0.44, h - 20) : MIN(w - 40, h - 204), 460));
+    CGFloat artX = side ? (w * 0.5 - artSize) / 2 : (w - artSize) / 2;
+    CGFloat artY = side ? (h - artSize) / 2 : MAX(7, (h - artSize - 181) / 2);
+    CGFloat x = side ? w * 0.5 + (w * 0.5 - controlWidth) / 2 : (w - controlWidth) / 2;
+    CGFloat y = side ? MAX(4, (h - 168) / 2) : artY + artSize + 10;
+    _art.frame = CGRectMake(artX, artY, artSize, artSize);
+    _titleLabel.frame = CGRectMake(x, y, controlWidth, 30);
+    _artist.frame = CGRectMake(x, y + 32, controlWidth, 21);
+    _album.frame = CGRectMake(x, y + 54, controlWidth, 19);
+    _seek.frame = CGRectMake(x, y + 76, controlWidth, 30);
+    _elapsed.frame = CGRectMake(x, y + 105, 62, 17);
+    _duration.frame = CGRectMake(x + controlWidth - 62, y + 105, 62, 17);
+    CGFloat center = x + controlWidth / 2;
+    _previous.frame = CGRectMake(center - 107, y + 122, 58, 44);
+    _toggle.frame = CGRectMake(center - 44, y + 122, 88, 44);
+    _next.frame = CGRectMake(center + 49, y + 122, 58, 44);
+}
+
+- (void)seek:(UISlider *)slider { [_player seekTo:slider.value]; }
+
+- (void)updateTrack {
+    if (!self.isViewLoaded) return;
+    NSDictionary *track = _player.track;
+    _titleLabel.text = track ? (JFString(track[@"Name"]) ?: @"Untitled") : @"Nothing is playing";
+    _artist.text = TrackArtist(track);
+    _album.text = JFString(track[@"Album"]);
+    [_art showItem:track client:_client size:656];
+    [_toggle setTitle:_player.playing ? @"Pause" : @"Play" forState:UIControlStateNormal];
+    _toggle.enabled = track != nil;
+    _previous.enabled = _player.hasPrevious || (_player.canSeek && _player.elapsed > 3);
+    _next.enabled = _player.hasNext;
+    _seek.enabled = _player.canSeek;
+    if (!_seek.tracking) {
+        _seek.maximumValue = MAX(1, _player.duration);
+        _seek.value = _player.elapsed;
+    }
+    _elapsed.text = TimeString(_player.elapsed);
+    _duration.text = TimeString(_player.duration);
+}
+@end
+
+@interface LibraryController : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
 - (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album;
+- (void)updatePlayer;
 @property (nonatomic, copy) void (^onSignOut)(void);
 @property (nonatomic, copy) void (^onShowPlayer)(void);
 @end
@@ -160,62 +453,186 @@ static NSString *TrackArtist(NSDictionary *track) {
     LFMusicPlayer *_player;
     NSDictionary *_album;
     NSMutableArray *_items;
-    UIRefreshControl *_refresh;
+    UICollectionView *_collection;
+    UICollectionViewFlowLayout *_layout;
     UISegmentedControl *_categories;
+    UIRefreshControl *_refresh;
+    UILabel *_heading;
+    UILabel *_summary;
+    LFArtworkView *_albumArt;
     UIButton *_footer;
+    UIView *_mini;
+    LFArtworkView *_miniArt;
+    UIButton *_miniTitle;
+    UIButton *_miniToggle;
+    UIButton *_miniNext;
+    NowPlayingController *_panel;
     BOOL _hasMore;
     BOOL _loading;
     NSUInteger _requestVersion;
 }
 
 - (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album {
-    self = [super initWithStyle:UITableViewStylePlain];
+    self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _client = client;
         _player = player;
         _album = album;
-        _items = [NSMutableArray array];
+        _items = [NSMutableArray new];
     }
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    if (_album) {
-        self.title = JFString(_album[@"Name"]) ?: @"Album";
-    } else {
-        _categories = [[UISegmentedControl alloc] initWithItems:@[@"Albums", @"Songs"]];
-        _categories.selectedSegmentIndex = 0;
-        [_categories addTarget:self action:@selector(reloadLibrary) forControlEvents:UIControlEventValueChanged];
-        self.navigationItem.titleView = _categories;
-    }
+    self.title = _album ? @"Album" : @"LegacyFinMusic";
+    self.view.backgroundColor = Background();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Now Playing"
         style:UIBarButtonItemStylePlain target:self action:@selector(showPlayer)];
-
     if (!_album) {
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Sign Out"
             style:UIBarButtonItemStylePlain target:self action:@selector(signOut)];
     }
 
+    _heading = Label(29, YES, Ink());
+    _summary = Label(14, NO, Muted());
+    [self.view addSubview:_heading];
+    [self.view addSubview:_summary];
+    if (_album) {
+        _albumArt = [LFArtworkView new];
+        [_albumArt showItem:_album client:_client size:384];
+        [self.view addSubview:_albumArt];
+    } else {
+        _categories = [[UISegmentedControl alloc] initWithItems:@[@"Albums", @"Tracks"]];
+        _categories.selectedSegmentIndex = 0;
+        _categories.tintColor = Accent();
+        [_categories setTitleTextAttributes:@{NSForegroundColorAttributeName: Ink(),
+            NSFontAttributeName: [UIFont boldSystemFontOfSize:14]} forState:UIControlStateNormal];
+        [_categories setTitleTextAttributes:@{NSForegroundColorAttributeName: Background()} forState:UIControlStateSelected];
+        [_categories addTarget:self action:@selector(reloadLibrary) forControlEvents:UIControlEventValueChanged];
+        [self.view addSubview:_categories];
+    }
+
+    _layout = [UICollectionViewFlowLayout new];
+    _layout.minimumLineSpacing = 8;
+    _layout.minimumInteritemSpacing = 12;
+    _collection = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:_layout];
+    _collection.backgroundColor = Background();
+    _collection.alwaysBounceVertical = YES;
+    _collection.dataSource = self;
+    _collection.delegate = self;
+    [_collection registerClass:[TrackCell class] forCellWithReuseIdentifier:@"Item"];
     _refresh = [UIRefreshControl new];
+    _refresh.tintColor = Accent();
     [_refresh addTarget:self action:@selector(reloadLibrary) forControlEvents:UIControlEventValueChanged];
-    self.refreshControl = _refresh;
-    _footer = [UIButton buttonWithType:UIButtonTypeSystem];
-    _footer.frame = CGRectMake(0, 0, 320, 54);
-    [_footer addTarget:self action:@selector(loadPage) forControlEvents:UIControlEventTouchUpInside];
+    [_collection addSubview:_refresh];
+    [self.view addSubview:_collection];
+
+    _footer = Action(@"Load More", self, @selector(loadPage));
+    [self.view addSubview:_footer];
+    _mini = [UIView new];
+    _mini.backgroundColor = Surface();
+    _mini.layer.cornerRadius = 12;
+    _miniArt = [LFArtworkView new];
+    _miniTitle = Action(@"", self, @selector(showPlayer));
+    [_miniTitle setTitleColor:Ink() forState:UIControlStateNormal];
+    _miniTitle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    _miniTitle.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    _miniTitle.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _miniToggle = Action(@"Play", _player, @selector(toggle));
+    _miniNext = Action(@"Next", _player, @selector(next));
+    for (UIView *view in @[_miniArt, _miniTitle, _miniToggle, _miniNext]) [_mini addSubview:view];
+    [self.view addSubview:_mini];
     [self reloadLibrary];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self updatePlayer];
 }
 
 - (BOOL)showingAlbums { return !_album && _categories.selectedSegmentIndex == 0; }
 - (void)showPlayer { if (self.onShowPlayer) self.onShowPlayer(); }
 - (void)signOut { if (self.onSignOut) self.onSignOut(); }
+- (BOOL)usesPanel { return _player.track != nil && CGRectGetWidth(self.view.bounds) >= 900; }
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = CGRectGetWidth(self.view.bounds);
+    CGFloat height = CGRectGetHeight(self.view.bounds);
+    BOOL panel = [self usesPanel];
+    CGFloat panelWidth = panel ? MIN(354, floor(width * 0.34)) : 0;
+    CGFloat lane = width - (panel ? panelWidth + 12 : 0);
+    CGFloat pad = lane >= 600 ? 24 : 14;
+    CGFloat usable = lane - 2 * pad;
+    BOOL mini = _player.track && !panel;
+    BOOL footer = _hasMore || _loading;
+    CGFloat top = _album ? 104 : 92;
+    CGFloat bottom = height - (mini ? 68 : 0) - (footer ? 42 : 0) - 4;
+
+    if (panel) [self preparePanel];
+    _panel.view.hidden = !panel;
+    if (panel) _panel.view.frame = CGRectMake(width - panelWidth - 14, 12, panelWidth, MAX(0, height - 24));
+    _albumArt.frame = CGRectMake(pad, 12, 76, 76);
+    CGFloat titleX = _album ? pad + 90 : pad;
+    _heading.frame = CGRectMake(titleX, _album ? 18 : 4, lane - pad - titleX, 37);
+    _summary.frame = CGRectMake(titleX, _album ? 58 : 41, lane - pad - titleX, 20);
+    _categories.frame = CGRectMake(MAX(pad, lane - pad - 184), 48, MIN(184, usable), 35);
+    if (!_album && width < 420) {
+        _categories.frame = CGRectMake(pad, 47, usable, 35);
+        _summary.hidden = YES;
+    } else {
+        _summary.hidden = NO;
+        if (!_album) _summary.frame = CGRectMake(titleX, 55, MAX(0, usable - 196), 20);
+    }
+
+    CGRect list = CGRectMake(pad, top, usable, MAX(0, bottom - top));
+    if (!CGRectEqualToRect(_collection.frame, list)) {
+        _collection.frame = list;
+        [_layout invalidateLayout];
+    }
+    _footer.frame = CGRectMake(pad, bottom, usable, 42);
+    _footer.hidden = !footer;
+    _mini.hidden = !mini;
+    _mini.frame = CGRectMake(pad, height - 64, usable, 54);
+    _miniArt.frame = CGRectMake(6, 6, 42, 42);
+    _miniTitle.frame = CGRectMake(58, 4, MAX(0, usable - 164), 46);
+    _miniToggle.frame = CGRectMake(usable - 105, 4, 55, 46);
+    _miniNext.frame = CGRectMake(usable - 49, 4, 48, 46);
+}
+
+- (void)updatePlayer {
+    if (!self.isViewLoaded) return;
+    NSDictionary *track = _player.track;
+    [_miniTitle setTitle:JFString(track[@"Name"]) ?: @"Now Playing" forState:UIControlStateNormal];
+    [_miniToggle setTitle:_player.playing ? @"Pause" : @"Play" forState:UIControlStateNormal];
+    _miniNext.enabled = _player.hasNext;
+    [_miniArt showItem:track client:_client size:112];
+    [_panel updateTrack];
+    BOOL expectedMiniHidden = !track || [self usesPanel];
+    if (_mini.hidden != expectedMiniHidden || (_panel && _panel.view.hidden == [self usesPanel])) {
+        [self.view setNeedsLayout];
+    }
+}
+
+- (void)preparePanel {
+    if (_panel) return;
+    _panel = [[NowPlayingController alloc] initWithPlayer:_player client:_client];
+    [self addChildViewController:_panel];
+    [self.view addSubview:_panel.view];
+    [_panel didMoveToParentViewController:self];
+}
 
 - (void)reloadLibrary {
     ++_requestVersion;
     _hasMore = YES;
     _loading = NO;
     [_items removeAllObjects];
-    [self.tableView reloadData];
+    _heading.text = _album ? (JFString(_album[@"Name"]) ?: @"Album") : (self.showingAlbums ? @"Albums" : @"Tracks");
+    _summary.text = _album ? TrackArtist(_album) : @"Jellyfin library";
+    [_collection setContentOffset:CGPointZero];
+    [_layout invalidateLayout];
+    [_collection reloadData];
     [self loadPage];
 }
 
@@ -224,13 +641,10 @@ static NSString *TrackArtist(NSDictionary *track) {
     _loading = YES;
     [_footer setTitle:@"Loading…" forState:UIControlStateNormal];
     _footer.enabled = NO;
-    self.tableView.tableFooterView = _footer;
-    self.tableView.backgroundView = nil;
-
+    [self.view setNeedsLayout];
     NSUInteger version = _requestVersion;
-    NSString *parent = JFString(_album[@"Id"]);
-    [_client loadItemsOfType:self.showingAlbums ? @"MusicAlbum" : @"Audio" parent:parent offset:_items.count
-                completion:^(NSArray *items, BOOL hasMore, NSError *error) {
+    [_client loadItemsOfType:self.showingAlbums ? @"MusicAlbum" : @"Audio" parent:JFString(_album[@"Id"])
+        offset:_items.count completion:^(NSArray *items, BOOL hasMore, NSError *error) {
         if (version != self->_requestVersion) return;
         self->_loading = NO;
         [self->_refresh endRefreshing];
@@ -243,126 +657,41 @@ static NSString *TrackArtist(NSDictionary *track) {
         self->_hasMore = hasMore;
         [self->_items addObjectsFromArray:items];
         [self->_footer setTitle:@"Load More" forState:UIControlStateNormal];
-        self.tableView.tableFooterView = hasMore ? self->_footer : [UIView new];
         if (!self->_items.count) {
-            self.tableView.backgroundView = MessageLabel(self.showingAlbums ? @"No albums found" : @"No songs found");
+            self->_summary.text = self.showingAlbums ? @"No albums found" : @"No tracks found";
         }
-        [self.tableView reloadData];
+        [self->_collection reloadData];
+        [self.view setNeedsLayout];
     }];
 }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return _items.count;
+- (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section { return _items.count; }
+
+- (CGSize)collectionView:(UICollectionView *)view layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)path {
+    CGFloat width = CGRectGetWidth(view.bounds);
+    if (!self.showingAlbums) return CGSizeMake(MAX(1, width), 64);
+    NSInteger columns = width >= 660 ? 5 : width >= 475 ? 4 : width >= 310 ? 3 : 2;
+    CGFloat tile = MAX(1, floor((width - (columns - 1) * _layout.minimumInteritemSpacing) / columns));
+    return CGSizeMake(tile, tile + 50);
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"Item"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"Item"];
-    NSDictionary *item = _items[indexPath.row];
-    cell.textLabel.text = JFString(item[@"Name"]) ?: @"Untitled";
-    cell.detailTextLabel.text = TrackArtist(item);
-    cell.accessoryType = self.showingAlbums ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+- (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    TrackCell *cell = [view dequeueReusableCellWithReuseIdentifier:@"Item" forIndexPath:indexPath];
+    [cell configure:_items[indexPath.item] client:_client grid:self.showingAlbums];
     return cell;
 }
 
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+- (void)collectionView:(UICollectionView *)view didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    [view deselectItemAtIndexPath:indexPath animated:YES];
     if (self.showingAlbums) {
-        LibraryController *album = [[LibraryController alloc] initWithClient:_client player:_player album:_items[indexPath.row]];
+        LibraryController *album = [[LibraryController alloc] initWithClient:_client player:_player album:_items[indexPath.item]];
         album.onShowPlayer = self.onShowPlayer;
         [self.navigationController pushViewController:album animated:YES];
         return;
     }
-    [_player playTracks:_items startingAt:indexPath.row];
-    [self showPlayer];
+    [_player playTracks:_items startingAt:indexPath.item];
+    [self updatePlayer];
 }
-
-@end
-
-static NSString *TimeString(double seconds) {
-    NSInteger whole = (NSInteger)MAX(0, seconds);
-    return [NSString stringWithFormat:@"%ld:%02ld", (long)(whole / 60), (long)(whole % 60)];
-}
-
-@interface NowPlayingController : UITableViewController
-- (instancetype)initWithPlayer:(LFMusicPlayer *)player;
-- (void)updateTrack;
-@end
-
-@implementation NowPlayingController {
-    LFMusicPlayer *_player;
-    UITableViewCell *_details;
-    UILabel *_time;
-    UISlider *_seek;
-    UIBarButtonItem *_previous;
-    UIBarButtonItem *_toggle;
-    UIBarButtonItem *_next;
-}
-
-- (instancetype)initWithPlayer:(LFMusicPlayer *)player {
-    self = [super initWithStyle:UITableViewStyleGrouped];
-    if (self) _player = player;
-    return self;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"Now Playing";
-    self.tableView.allowsSelection = NO;
-    self.tableView.rowHeight = 66;
-    _details = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    _details.textLabel.numberOfLines = 2;
-
-    _previous = [[UIBarButtonItem alloc] initWithTitle:@"Previous" style:UIBarButtonItemStylePlain target:_player action:@selector(previous)];
-    _toggle = [[UIBarButtonItem alloc] initWithTitle:@"Play" style:UIBarButtonItemStyleDone target:_player action:@selector(toggle)];
-    _next = [[UIBarButtonItem alloc] initWithTitle:@"Next" style:UIBarButtonItemStylePlain target:_player action:@selector(next)];
-    UIBarButtonItem *left = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
-    UIBarButtonItem *right = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
-    UIToolbar *toolbar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 66, 320, 44)];
-    toolbar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    toolbar.items = @[_previous, left, _toggle, right, _next];
-
-    UIView *controls = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 110)];
-    _seek = [[UISlider alloc] initWithFrame:CGRectMake(16, 0, 288, 40)];
-    _seek.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _seek.accessibilityLabel = @"Playback position";
-    _seek.continuous = NO;
-    [_seek addTarget:self action:@selector(seek:) forControlEvents:UIControlEventValueChanged];
-    _time = MessageLabel(@"");
-    _time.frame = CGRectMake(0, 39, 320, 22);
-    _time.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [controls addSubview:_seek];
-    [controls addSubview:_time];
-    [controls addSubview:toolbar];
-    self.tableView.tableFooterView = controls;
-    [self updateTrack];
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 1; }
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return _details;
-}
-
-- (void)seek:(UISlider *)slider { [_player seekTo:slider.value]; }
-
-- (void)updateTrack {
-    if (!self.isViewLoaded) return;
-    NSDictionary *track = _player.track;
-    _details.textLabel.text = track ? (JFString(track[@"Name"]) ?: @"Untitled") : @"Nothing is playing";
-    _details.detailTextLabel.text = TrackArtist(track);
-    _toggle.title = _player.playing ? @"Pause" : @"Play";
-    _toggle.enabled = track != nil;
-    _previous.enabled = _player.hasPrevious || (_player.canSeek && _player.elapsed > 3);
-    _next.enabled = _player.hasNext;
-    _seek.enabled = _player.canSeek;
-    if (!_seek.tracking) {
-        _seek.maximumValue = MAX(1, _player.duration);
-        _seek.value = _player.elapsed;
-    }
-    _time.text = track ? [NSString stringWithFormat:@"%@ / %@", TimeString(_player.elapsed), TimeString(_player.duration)] : @"";
-}
-
 @end
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
@@ -372,6 +701,7 @@ static NSString *TimeString(double seconds) {
 @implementation AppDelegate {
     UINavigationController *_navigation;
     LFMusicPlayer *_player;
+    JFClient *_client;
     __weak NowPlayingController *_nowPlaying;
 }
 
@@ -393,11 +723,17 @@ static NSString *TimeString(double seconds) {
         [_navigation setViewControllers:@[login] animated:YES];
     } else {
         _navigation = [[UINavigationController alloc] initWithRootViewController:login];
+        _navigation.navigationBar.barStyle = UIBarStyleBlack;
+        _navigation.navigationBar.barTintColor = Background();
+        _navigation.navigationBar.translucent = NO;
+        _navigation.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink()};
         self.window.rootViewController = _navigation;
     }
+    _client = nil;
 }
 
 - (void)openLibrary:(JFClient *)client {
+    _client = client;
     _player = [[LFMusicPlayer alloc] initWithClient:client];
     __weak AppDelegate *weakSelf = self;
     _player.onChange = ^{ [weakSelf updateTrack]; };
@@ -411,12 +747,16 @@ static NSString *TimeString(double seconds) {
 
 - (void)showPlayer {
     if ([_navigation.topViewController isKindOfClass:[NowPlayingController class]]) return;
-    NowPlayingController *controller = [[NowPlayingController alloc] initWithPlayer:_player];
+    NowPlayingController *controller = [[NowPlayingController alloc] initWithPlayer:_player client:_client];
     _nowPlaying = controller;
     [_navigation pushViewController:controller animated:YES];
 }
 
-- (void)updateTrack { [_nowPlaying updateTrack]; }
+- (void)updateTrack {
+    [_nowPlaying updateTrack];
+    UIViewController *top = _navigation.topViewController;
+    if ([top isKindOfClass:[LibraryController class]]) [(LibraryController *)top updatePlayer];
+}
 
 - (void)showPlaybackError:(NSString *)error {
     ShowError(_navigation.topViewController, @"Couldn’t play this song", error);

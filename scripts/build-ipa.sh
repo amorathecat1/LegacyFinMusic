@@ -48,7 +48,7 @@ done
 
 "$tools/clang" "${target[@]}" -fuse-ld="$tools/ld" "${objects[@]}" \
     -framework Foundation -framework UIKit -framework AVFoundation -framework MediaPlayer \
-    -framework CoreMedia -framework CoreGraphics -framework CFNetwork -o "$binary"
+    -framework CoreMedia -framework CoreGraphics -framework CFNetwork -framework ImageIO -framework QuartzCore -o "$binary"
 "$tools/ldid" "-S$root/Resources/Signature.entitlements" "$app"
 
 version="$(python3 - "$app/Info.plist" <<'PY'
