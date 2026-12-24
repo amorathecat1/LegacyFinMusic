@@ -18,6 +18,38 @@ static NSError *JFError(NSInteger code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
+NSDictionary *JFPrimaryMediaSource(NSDictionary *track) {
+    NSArray *sources = [track[@"MediaSources"] isKindOfClass:[NSArray class]] ? track[@"MediaSources"] : nil;
+    return [sources.firstObject isKindOfClass:[NSDictionary class]] ? sources.firstObject : nil;
+}
+
+NSDictionary *JFAudioStream(NSDictionary *track) {
+    NSDictionary *source = JFPrimaryMediaSource(track);
+    id rawStreams = source[@"MediaStreams"] ?: track[@"MediaStreams"];
+    NSArray *streams = [rawStreams isKindOfClass:[NSArray class]] ? rawStreams : nil;
+    NSDictionary *first = nil;
+    for (id stream in streams) {
+        if (![stream isKindOfClass:[NSDictionary class]] || ![JFString(stream[@"Type"]) isEqualToString:@"Audio"]) continue;
+        if ([stream[@"Index"] isEqual:source[@"DefaultAudioStreamIndex"]]) return stream;
+        if (!first) first = stream;
+    }
+    return first;
+}
+
+static NSString *DirectStreamDetails(NSDictionary *track, NSDictionary *source, NSString *container) {
+    NSDictionary *audio = JFAudioStream(track);
+    NSString *codec = JFString(audio[@"Codec"]);
+    if (!codec.length) codec = [@[@"aac", @"mp3"] containsObject:container] ? container : nil;
+    id bitrate = audio[@"BitRate"];
+    if (![bitrate isKindOfClass:[NSNumber class]] || [bitrate integerValue] <= 0) bitrate = source[@"Bitrate"];
+    NSMutableArray *fields = [NSMutableArray arrayWithObject:@"Direct play"];
+    if (codec.length) [fields addObject:codec.uppercaseString];
+    if ([bitrate isKindOfClass:[NSNumber class]] && [bitrate integerValue] > 0) {
+        [fields addObject:[NSString stringWithFormat:@"%.0f kbps", [bitrate doubleValue] / 1000.0]];
+    }
+    return [fields componentsJoinedByString:@"  ·  "];
+}
+
 static NSDictionary *SessionKeychainQuery(void) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
              (__bridge id)kSecAttrService: @"org.legacyfin.music.session",
@@ -243,7 +275,7 @@ static NSDictionary *SessionKeychainQuery(void) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"parentId" value:parent]];
     }
     if ([type isEqualToString:@"Audio"]) {
-        [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"MediaSources"]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"MediaSources,MediaStreams"]];
     }
     [self requestPath:@"/Items" query:query body:nil completion:^(NSDictionary *json, NSError *error) {
         if (error) {
@@ -325,15 +357,15 @@ static NSDictionary *SessionKeychainQuery(void) {
     return task;
 }
 
-- (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 {
+- (NSURL *)streamURLForTrack:(NSDictionary *)track forceMP3:(BOOL)forceMP3 details:(NSString **)details {
+    if (details) *details = nil;
     NSString *itemID = JFString(track[@"Id"]);
     if (!itemID.length || [itemID rangeOfCharacterFromSet:
         [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF-"] invertedSet]].location != NSNotFound) {
         return nil;
     }
 
-    NSArray *sources = [track[@"MediaSources"] isKindOfClass:[NSArray class]] ? track[@"MediaSources"] : nil;
-    NSDictionary *source = [sources.firstObject isKindOfClass:[NSDictionary class]] ? sources.firstObject : nil;
+    NSDictionary *source = JFPrimaryMediaSource(track);
     NSString *container = JFString(source[@"Container"]).lowercaseString ?: JFString(track[@"Container"]).lowercaseString;
     BOOL direct = !forceMP3 && [@[@"mp3", @"aac", @"m4a", @"mp4", @"wav", @"aiff", @"aif", @"caf"] containsObject:container ?: @""];
     NSString *path = [NSString stringWithFormat:@"/Audio/%@/stream.%@", itemID, direct ? container : @"mp3"];
@@ -346,13 +378,19 @@ static NSDictionary *SessionKeychainQuery(void) {
     if (sourceID.length) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"mediaSourceId" value:sourceID]];
     }
+    static const NSUInteger transcodeBitrate = 192000;
     if (!direct) {
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioCodec" value:@"mp3"]];
-        [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:@"192000"]];
+        [query addObject:[NSURLQueryItem queryItemWithName:@"audioBitRate" value:[@(transcodeBitrate) stringValue]]];
         [query addObject:[NSURLQueryItem queryItemWithName:@"audioChannels" value:@"2"]];
     }
     parts.queryItems = query;
-    return parts.URL;
+    NSURL *URL = parts.URL;
+    if (URL && details) {
+        *details = direct ? DirectStreamDetails(track, source, container) :
+            [NSString stringWithFormat:@"Transcoding  ·  MP3  ·  %lu kbps target", (unsigned long)(transcodeBitrate / 1000)];
+    }
+    return URL;
 }
 
 @end

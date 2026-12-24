@@ -35,6 +35,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 @property (nonatomic) NSUInteger index;
 @property (nonatomic) BOOL requestedPlayback;
 @property (nonatomic) BOOL retrying;
+@property (nonatomic, copy) NSString *streamDetails;
 @property (nonatomic) BOOL resumeAfterInterruption;
 @property (nonatomic, strong) id timer;
 @property (nonatomic, copy) NSArray *commandTargets;
@@ -108,6 +109,10 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (NSDictionary *)track {
     return self.index < self.queue.count ? self.queue[self.index] : nil;
+}
+
+- (NSString *)playbackDetails {
+    return self.player.currentItem.status == AVPlayerItemStatusReadyToPlay ? self.streamDetails : nil;
 }
 
 - (BOOL)playing { return self.requestedPlayback; }
@@ -198,12 +203,19 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (void)loadTrack:(BOOL)play {
     self.retrying = NO;
-    [self replaceItem:[self.client streamURLForTrack:self.track forceMP3:NO]];
+    [self replaceWithTrack];
     if (play) [self resume];
     else [self publish];
 }
 
-- (void)replaceItem:(NSURL *)URL {
+- (void)replaceWithTrack {
+    NSString *details = nil;
+    NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:NO details:&details];
+    [self replaceItem:URL details:details];
+}
+
+- (void)replaceItem:(NSURL *)URL details:(NSString *)details {
+    self.streamDetails = details;
     [self.player.currentItem removeObserver:self forKeyPath:@"status" context:ItemStatusContext];
     AVPlayerItem *item = URL ? [AVPlayerItem playerItemWithURL:URL] : nil;
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:ItemStatusContext];
@@ -214,7 +226,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     if (!self.track) return;
     if (!self.player.currentItem || self.player.currentItem.status == AVPlayerItemStatusFailed) {
         self.retrying = NO;
-        [self replaceItem:[self.client streamURLForTrack:self.track forceMP3:NO]];
+        [self replaceWithTrack];
     }
     if (!self.player.currentItem) {
         if (self.onError) self.onError(@"Jellyfin did not provide a playable track ID.");
@@ -267,7 +279,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     self.queue = @[];
     self.orderedQueue = @[];
     self.index = 0;
-    [self replaceItem:nil];
+    [self replaceItem:nil details:nil];
     [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
     [self publish];
 }
@@ -308,16 +320,17 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (void)recoverFromFailure:(AVPlayerItem *)item {
     if (item != self.player.currentItem) return;
-    NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES];
+    NSString *details = nil;
+    NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES details:&details];
     NSURL *original = [(AVURLAsset *)item.asset URL];
     if (!self.retrying && fallback && ![original isEqual:fallback]) {
         self.retrying = YES;
-        [self replaceItem:fallback];
+        [self replaceItem:fallback details:details];
         if (self.requestedPlayback) [self.player play];
         [self publish];
         return;
     }
-    [self replaceItem:nil];
+    [self replaceItem:nil details:nil];
     [self pause];
     if (self.onError) self.onError(@"Playback failed. Check your Jellyfin connection and the server's audio transcoding permissions, then tap Play to retry.");
 }

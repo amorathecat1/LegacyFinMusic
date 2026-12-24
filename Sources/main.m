@@ -358,6 +358,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     UILabel *_titleLabel;
     UILabel *_artist;
     UILabel *_album;
+    UILabel *_streamInfo;
     UILabel *_elapsed;
     UILabel *_duration;
     UISlider *_seek;
@@ -387,7 +388,10 @@ static NSString *ItemDuration(NSDictionary *item) {
     _titleLabel = Label(25, YES, Ink());
     _artist = Label(16, NO, Accent());
     _album = Label(14, NO, Muted());
-    for (UILabel *label in @[_titleLabel, _artist, _album]) label.textAlignment = NSTextAlignmentCenter;
+    _streamInfo = Label(13, NO, Muted());
+    _streamInfo.adjustsFontSizeToFitWidth = YES;
+    _streamInfo.minimumScaleFactor = 0.75;
+    for (UILabel *label in @[_titleLabel, _artist, _album, _streamInfo]) label.textAlignment = NSTextAlignmentCenter;
     _elapsed = Label(12, NO, Muted());
     _duration = Label(12, NO, Muted());
     _duration.textAlignment = NSTextAlignmentRight;
@@ -411,7 +415,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _repeat = Action(@"Repeat Off", _player, @selector(cycleRepeat));
     _shuffle.layer.cornerRadius = _repeat.layer.cornerRadius = 10;
 
-    for (UIView *view in @[_art, _titleLabel, _artist, _album, _elapsed, _duration, _seek, _previous, _toggle, _next, _shuffle, _repeat]) {
+    for (UIView *view in @[_art, _titleLabel, _artist, _album, _streamInfo, _elapsed, _duration, _seek, _previous, _toggle, _next, _shuffle, _repeat]) {
         [self.view addSubview:view];
     }
     [self updateTrack];
@@ -423,24 +427,25 @@ static NSString *ItemDuration(NSDictionary *item) {
     CGFloat h = CGRectGetHeight(self.view.bounds);
     BOOL side = w >= 440 && w > h;
     CGFloat controlWidth = MIN(side ? w * 0.48 - 28 : w - 40, 380);
-    CGFloat artSize = MAX(72, MIN(side ? MIN(w * 0.44, h - 20) : MIN(w - 40, h - 232), 460));
+    CGFloat artSize = MAX(72, MIN(side ? MIN(w * 0.44, h - 20) : MIN(w - 40, h - 251), 460));
     CGFloat artX = side ? (w * 0.5 - artSize) / 2 : (w - artSize) / 2;
-    CGFloat artY = side ? (h - artSize) / 2 : MAX(7, (h - artSize - 226) / 2);
+    CGFloat artY = side ? (h - artSize) / 2 : MAX(7, (h - artSize - 245) / 2);
     CGFloat x = side ? w * 0.5 + (w * 0.5 - controlWidth) / 2 : (w - controlWidth) / 2;
-    CGFloat y = side ? MAX(4, (h - 211) / 2) : artY + artSize + 10;
+    CGFloat y = side ? MAX(4, (h - 230) / 2) : artY + artSize + 10;
     _art.frame = CGRectMake(artX, artY, artSize, artSize);
     _titleLabel.frame = CGRectMake(x, y, controlWidth, 30);
     _artist.frame = CGRectMake(x, y + 32, controlWidth, 21);
     _album.frame = CGRectMake(x, y + 54, controlWidth, 19);
-    _seek.frame = CGRectMake(x, y + 76, controlWidth, 30);
-    _elapsed.frame = CGRectMake(x, y + 105, 62, 17);
-    _duration.frame = CGRectMake(x + controlWidth - 62, y + 105, 62, 17);
+    _streamInfo.frame = CGRectMake(x, y + 75, controlWidth, 19);
+    _seek.frame = CGRectMake(x, y + 95, controlWidth, 30);
+    _elapsed.frame = CGRectMake(x, y + 124, 62, 17);
+    _duration.frame = CGRectMake(x + controlWidth - 62, y + 124, 62, 17);
     CGFloat center = x + controlWidth / 2;
-    _previous.frame = CGRectMake(center - 107, y + 122, 58, 44);
-    _toggle.frame = CGRectMake(center - 44, y + 122, 88, 44);
-    _next.frame = CGRectMake(center + 49, y + 122, 58, 44);
-    _shuffle.frame = CGRectMake(center - 104, y + 170, 98, 44);
-    _repeat.frame = CGRectMake(center + 6, y + 170, 98, 44);
+    _previous.frame = CGRectMake(center - 107, y + 141, 58, 44);
+    _toggle.frame = CGRectMake(center - 44, y + 141, 88, 44);
+    _next.frame = CGRectMake(center + 49, y + 141, 58, 44);
+    _shuffle.frame = CGRectMake(center - 104, y + 189, 98, 44);
+    _repeat.frame = CGRectMake(center + 6, y + 189, 98, 44);
 }
 
 - (void)seek:(UISlider *)slider { [_player seekTo:slider.value]; }
@@ -451,6 +456,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     _titleLabel.text = track ? (JFString(track[@"Name"]) ?: @"Untitled") : @"Nothing is playing";
     _artist.text = TrackArtist(track);
     _album.text = JFString(track[@"Album"]);
+    _streamInfo.text = _player.playbackDetails;
     [_art showItem:track client:_client size:656];
     [_toggle setTitle:_player.playing ? @"Pause" : @"Play" forState:UIControlStateNormal];
     _toggle.enabled = track != nil;
@@ -714,12 +720,19 @@ static NSString *ItemDuration(NSDictionary *item) {
             // Retain only the metadata playback and Now Playing need for large libraries.
             NSMutableDictionary *track = [NSMutableDictionary dictionaryWithCapacity:keys.count + 1];
             for (NSString *key in keys) track[key] = item[key];
-            NSArray *sources = [item[@"MediaSources"] isKindOfClass:[NSArray class]] ? item[@"MediaSources"] : nil;
-            if ([sources.firstObject isKindOfClass:[NSDictionary class]]) {
-                NSDictionary *source = sources.firstObject;
+            NSDictionary *source = JFPrimaryMediaSource(item);
+            NSDictionary *audio = JFAudioStream(item);
+            if (source || audio) {
                 NSMutableDictionary *first = [NSMutableDictionary new];
                 first[@"Id"] = source[@"Id"];
                 first[@"Container"] = source[@"Container"];
+                first[@"Bitrate"] = source[@"Bitrate"];
+                if (audio) {
+                    NSMutableDictionary *audioSummary = [NSMutableDictionary dictionaryWithObject:@"Audio" forKey:@"Type"];
+                    audioSummary[@"Codec"] = audio[@"Codec"];
+                    audioSummary[@"BitRate"] = audio[@"BitRate"];
+                    first[@"MediaStreams"] = @[audioSummary];
+                }
                 track[@"MediaSources"] = @[first];
             }
             [controller->_shuffleTracks addObject:track];
