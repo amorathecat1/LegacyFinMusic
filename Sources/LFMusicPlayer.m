@@ -11,6 +11,11 @@
 
 static void *ItemStatusContext = &ItemStatusContext;
 
+static BOOL LFStreamEndedEarly(double position, double duration) {
+    double tolerance = fmax(5.0, fmin(12.0, duration * 0.02));
+    return duration > tolerance && position < duration - tolerance;
+}
+
 static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     NSMutableArray *order = [tracks mutableCopy];
     NSUInteger first = 0;
@@ -37,6 +42,10 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 @property (nonatomic, copy) NSString *streamDetails;
 @property (nonatomic) BOOL transcoding;
 @property (nonatomic) double streamOffset;
+@property (nonatomic) double furthestPosition;
+@property (nonatomic) BOOL recoveryAttempted;
+@property (nonatomic) BOOL seeking;
+@property (nonatomic) NSUInteger seekVersion;
 @property (nonatomic) BOOL resumeAfterInterruption;
 @property (nonatomic, strong) id timer;
 @property (nonatomic, copy) NSArray *commandTargets;
@@ -55,7 +64,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
         _timer = [_player addPeriodicTimeObserverForInterval:CMTimeMake(1, 2) queue:dispatch_get_main_queue()
                                                  usingBlock:^(CMTime time) {
             LFMusicPlayer *player = weakSelf;
-            if (player.onChange) player.onChange();
+            [player updatePlaybackClock];
         }];
         NSNotificationCenter *notifications = [NSNotificationCenter defaultCenter];
         [notifications addObserver:self selector:@selector(finished:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
@@ -131,14 +140,38 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     return self.track && (self.index + 1 < self.queue.count || self.repeatMode == LFRepeatAll);
 }
 
-- (double)elapsed {
+- (double)rawElapsed {
     double seconds = CMTimeGetSeconds(self.player.currentTime);
     return self.streamOffset + (isfinite(seconds) && seconds >= 0 ? seconds : 0);
 }
 
-- (double)duration {
+- (double)elapsed {
+    double position = self.rawElapsed;
+    double duration = self.transcoding ? self.trackDuration : 0;
+    return duration > 0 ? MIN(position, duration) : position;
+}
+
+- (void)updatePlaybackClock {
+    double position = self.rawElapsed;
+    if (!self.seeking) self.furthestPosition = MAX(self.furthestPosition, position);
+    if (self.transcoding && self.requestedPlayback && self.player.currentItem.status == AVPlayerItemStatusReadyToPlay) {
+        double duration = self.trackDuration;
+        if (duration > 0 && position >= duration + 5.0) {
+            NSLog(@"LegacyFinMusic: MP3 stream exceeded track duration (%.1fs of %.1fs).", position, duration);
+            [self finishCurrentTrack];
+            return;
+        }
+    }
+    if (self.onChange) self.onChange();
+}
+
+- (double)trackDuration {
     id ticks = self.track[@"RunTimeTicks"];
-    double trackDuration = [ticks isKindOfClass:[NSNumber class]] ? [ticks doubleValue] / 10000000.0 : 0;
+    return [ticks isKindOfClass:[NSNumber class]] ? [ticks doubleValue] / 10000000.0 : 0;
+}
+
+- (double)duration {
+    double trackDuration = self.trackDuration;
     if (self.transcoding && trackDuration > 0) return trackDuration;
     AVPlayerItem *item = self.player.currentItem;
     double seconds = item ? CMTimeGetSeconds(item.duration) : 0;
@@ -160,6 +193,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
         NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:offset
                                       transcoding:NULL details:&details];
         if (!URL) return;
+        self.recoveryAttempted = NO;
         [self replaceItem:URL details:details transcoding:YES offset:offset];
         if (self.requestedPlayback) [self.player play];
         [self publish];
@@ -168,10 +202,16 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
     AVPlayerItem *item = self.player.currentItem;
     double offset = MAX(0, MIN(self.duration, seconds));
+    self.seeking = YES;
+    NSUInteger version = ++self.seekVersion;
     [self.player seekToTime:CMTimeMakeWithSeconds(offset, 600) completionHandler:^(BOOL finished) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (item != self.player.currentItem) return;
-            if (finished && self.requestedPlayback) [self.player play];
+            if (item != self.player.currentItem || version != self.seekVersion) return;
+            self.seeking = NO;
+            if (!finished) return;
+            self.furthestPosition = self.elapsed;
+            self.recoveryAttempted = NO;
+            if (self.requestedPlayback) [self.player play];
             [self publish];
         });
     }];
@@ -229,6 +269,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 }
 
 - (void)loadTrack:(BOOL)play {
+    self.recoveryAttempted = NO;
     [self replaceWithTrack];
     if (play) [self resume];
     else [self publish];
@@ -244,6 +285,8 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 - (void)replaceItem:(NSURL *)URL details:(NSString *)details transcoding:(BOOL)transcoding offset:(double)offset {
     self.transcoding = transcoding;
     self.streamOffset = offset;
+    self.furthestPosition = offset;
+    self.seeking = NO;
     self.streamDetails = details;
     [self.player.currentItem removeObserver:self forKeyPath:@"status" context:ItemStatusContext];
     AVPlayerItem *item = URL ? [AVPlayerItem playerItemWithURL:URL] : nil;
@@ -254,7 +297,8 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 - (void)resume {
     if (!self.track) return;
     if (!self.player.currentItem || self.player.currentItem.status == AVPlayerItemStatusFailed) {
-        [self replaceWithTrack];
+        double offset = self.furthestPosition;
+        if (offset <= 0 || ![self openMP3At:offset]) [self replaceWithTrack];
     }
     if (!self.player.currentItem) {
         if (self.onError) self.onError(@"Jellyfin did not provide a playable track ID.");
@@ -286,6 +330,7 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 
 - (void)previous {
     if (self.elapsed > 3 && self.canSeek) {
+        NSLog(@"LegacyFinMusic: Previous command restarted the current track.");
         [self seekTo:0];
     } else if (self.hasPrevious) {
         self.index = self.index > 0 ? self.index - 1 : self.queue.count - 1;
@@ -315,15 +360,27 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
 - (void)finished:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (notification.object != self.player.currentItem) return;
-        if (self.repeatMode == LFRepeatOne) {
-            [self loadTrack:YES];
-        } else if (self.hasNext) {
-            self.index = (self.index + 1) % self.queue.count;
-            [self loadTrack:YES];
-        } else {
-            [self stop];
+        double position = MAX(self.rawElapsed, self.furthestPosition);
+        if (self.transcoding && LFStreamEndedEarly(position, self.trackDuration)) {
+            NSLog(@"LegacyFinMusic: MP3 stream ended early at %.1fs of %.1fs.", position, self.trackDuration);
+            [self recoverFromFailure:notification.object];
+            return;
         }
+        [self finishCurrentTrack];
     });
+}
+
+- (void)finishCurrentTrack {
+    BOOL shouldPlay = self.requestedPlayback;
+    if (self.repeatMode == LFRepeatOne) {
+        NSLog(@"LegacyFinMusic: repeating completed track (Repeat One).");
+        [self loadTrack:shouldPlay];
+    } else if (self.hasNext) {
+        self.index = (self.index + 1) % self.queue.count;
+        [self loadTrack:shouldPlay];
+    } else {
+        [self stop];
+    }
 }
 
 - (void)failed:(NSNotification *)notification {
@@ -346,22 +403,31 @@ static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
     });
 }
 
+- (BOOL)openMP3At:(double)offset {
+    if (self.trackDuration > 0) offset = MIN(offset, MAX(0, self.trackDuration - 5.0));
+    NSString *details = nil;
+    NSURL *URL = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:offset
+                                  transcoding:NULL details:&details];
+    if (!URL) return NO;
+    [self replaceItem:URL details:details transcoding:YES offset:offset];
+    return YES;
+}
+
 - (void)recoverFromFailure:(AVPlayerItem *)item {
     if (item != self.player.currentItem) return;
-    if (!self.transcoding) {
-        NSString *details = nil;
-        NSURL *fallback = [self.client streamURLForTrack:self.track forceMP3:YES startingAt:0
-                                           transcoding:NULL details:&details];
-        if (fallback) {
-            [self replaceItem:fallback details:details transcoding:YES offset:0];
+    double position = MAX(self.rawElapsed, self.furthestPosition);
+    if (!self.recoveryAttempted && (!self.transcoding || position >= 1.0)) {
+        self.recoveryAttempted = YES;
+        if ([self openMP3At:position]) {
+            NSLog(@"LegacyFinMusic: recovering interrupted audio at %.1fs.", self.streamOffset);
             if (self.requestedPlayback) [self.player play];
             [self publish];
             return;
         }
     }
-    [self replaceItem:nil details:nil transcoding:NO offset:0];
+    [self replaceItem:nil details:nil transcoding:NO offset:position];
     [self pause];
-    if (self.onError) self.onError(@"Playback failed. Check your Jellyfin connection and the server's audio transcoding permissions, then tap Play to retry.");
+    if (self.onError) self.onError(@"The audio stream stopped early. Tap Play to retry or Next to skip.");
 }
 
 - (void)interruption:(NSNotification *)notification {
