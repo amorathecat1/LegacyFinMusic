@@ -92,13 +92,15 @@ static NSError *JFError(NSInteger code, NSString *message) {
     NSURLComponents *parts = [self componentsForPath:path];
     parts.queryItems = query;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:parts.URL];
+    NSString *version = JFString([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     NSString *authorization = [NSString stringWithFormat:
-        @"MediaBrowser Client=\"LegacyFinMusic\", Device=\"Legacy iOS\", DeviceId=\"%@\", Version=\"0.1.1\"", self.deviceID];
-    [request setValue:authorization forHTTPHeaderField:@"X-Emby-Authorization"];
-    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+        @"MediaBrowser Client=\"LegacyFinMusic\", Device=\"Legacy iOS\", DeviceId=\"%@\", Version=\"%@\"",
+        self.deviceID, version ?: @"0"];
     if (self.token.length) {
-        [request setValue:self.token forHTTPHeaderField:@"X-Emby-Token"];
+        authorization = [authorization stringByAppendingFormat:@", Token=\"%@\"", self.token];
     }
+    [request setValue:authorization forHTTPHeaderField:@"Authorization"];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     if (body) {
         request.HTTPMethod = @"POST";
         request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
@@ -207,7 +209,7 @@ static NSError *JFError(NSInteger code, NSString *message) {
     NSURLComponents *parts = [self componentsForPath:path];
     NSMutableArray *query = [NSMutableArray arrayWithArray:@[
         [NSURLQueryItem queryItemWithName:@"static" value:direct ? @"true" : @"false"],
-        [NSURLQueryItem queryItemWithName:@"api_key" value:self.token]
+        [NSURLQueryItem queryItemWithName:@"ApiKey" value:self.token]
     ]];
     NSString *sourceID = JFString(source[@"Id"]);
     if (sourceID.length) {
