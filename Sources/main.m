@@ -28,6 +28,15 @@ static NSString *TrackArtist(NSDictionary *track) {
     return names.count ? [names componentsJoinedByString:@", "] : JFString(track[@"AlbumArtist"]);
 }
 
+static NSMutableDictionary *CopyPresentFields(NSDictionary *item, NSArray *keys) {
+    NSMutableDictionary *fields = [NSMutableDictionary dictionaryWithCapacity:keys.count];
+    for (NSString *key in keys) {
+        id value = item[key];
+        if (value && value != [NSNull null]) [fields setObject:value forKey:key];
+    }
+    return fields;
+}
+
 static UIColor *Background(void) { return [UIColor colorWithRed:0.05 green:0.08 blue:0.10 alpha:1]; }
 static UIColor *Surface(void) { return [UIColor colorWithRed:0.09 green:0.14 blue:0.17 alpha:1]; }
 static UIColor *Border(void) { return [UIColor colorWithRed:0.16 green:0.23 blue:0.27 alpha:1]; }
@@ -712,27 +721,20 @@ static NSString *ItemDuration(NSDictionary *item) {
 
         NSArray *keys = @[@"Id", @"Name", @"RunTimeTicks", @"Artists", @"AlbumArtist",
                           @"Album", @"AlbumId", @"AlbumPrimaryImageTag", @"ImageTags", @"Container"];
+        NSArray *sourceKeys = @[@"Id", @"Container", @"Bitrate"];
+        NSArray *audioKeys = @[@"Type", @"Codec", @"BitRate"];
         for (NSDictionary *item in items) {
             NSString *itemID = [JFString(item[@"Id"]) lowercaseString];
             if (!itemID.length || [controller->_shuffleIDs containsObject:itemID]) continue;
             [controller->_shuffleIDs addObject:itemID];
 
             // Retain only the metadata playback and Now Playing need for large libraries.
-            NSMutableDictionary *track = [NSMutableDictionary dictionaryWithCapacity:keys.count + 1];
-            for (NSString *key in keys) track[key] = item[key];
+            NSMutableDictionary *track = CopyPresentFields(item, keys);
             NSDictionary *source = JFPrimaryMediaSource(item);
             NSDictionary *audio = JFAudioStream(item);
             if (source || audio) {
-                NSMutableDictionary *first = [NSMutableDictionary new];
-                first[@"Id"] = source[@"Id"];
-                first[@"Container"] = source[@"Container"];
-                first[@"Bitrate"] = source[@"Bitrate"];
-                if (audio) {
-                    NSMutableDictionary *audioSummary = [NSMutableDictionary dictionaryWithObject:@"Audio" forKey:@"Type"];
-                    audioSummary[@"Codec"] = audio[@"Codec"];
-                    audioSummary[@"BitRate"] = audio[@"BitRate"];
-                    first[@"MediaStreams"] = @[audioSummary];
-                }
+                NSMutableDictionary *first = CopyPresentFields(source, sourceKeys);
+                if (audio) first[@"MediaStreams"] = @[CopyPresentFields(audio, audioKeys)];
                 track[@"MediaSources"] = @[first];
             }
             [controller->_shuffleTracks addObject:track];
