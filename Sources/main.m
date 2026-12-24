@@ -53,6 +53,7 @@ static UIButton *Action(NSString *title, id target, SEL action) {
 
 @interface LoginController : UITableViewController <UITextFieldDelegate>
 @property (nonatomic, copy) void (^onLogin)(JFClient *client);
+@property (nonatomic) BOOL showExpiredNotice;
 @end
 
 @implementation LoginController {
@@ -108,6 +109,14 @@ static UIButton *Action(NSString *title, id target, SEL action) {
     _connect = [[UIBarButtonItem alloc] initWithTitle:@"Sign In" style:UIBarButtonItemStyleDone
                                              target:self action:@selector(connect)];
     self.navigationItem.rightBarButtonItem = _connect;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.showExpiredNotice) {
+        self.showExpiredNotice = NO;
+        ShowError(self, @"Session expired", @"Sign in again to reconnect to Jellyfin.");
+    }
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -181,7 +190,16 @@ static UIButton *Action(NSString *title, id target, SEL action) {
         [defaults setObject:URL.absoluteString forKey:@"Server"];
         [defaults setObject:username forKey:@"Username"];
         [(UITextField *)self->_fields[2] setText:@""];
-        if (self.onLogin) self.onLogin(client);
+        if ([client saveSession]) {
+            if (self.onLogin) self.onLogin(client);
+            return;
+        }
+        UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"Couldn’t remember this sign-in"
+            message:@"The device’s Keychain is unavailable. You can use Jellyfin now, but you’ll need to sign in again after closing the app."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [notice addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) { if (self.onLogin) self.onLogin(client); }]];
+        [self presentViewController:notice animated:YES completion:nil];
     }];
 }
 
@@ -660,7 +678,7 @@ static NSString *ItemDuration(NSDictionary *item) {
     }
     _shuffleTracks = [NSMutableArray new];
     _shuffleIDs = [NSMutableSet new];
-    [_shuffleAll setTitle:@"Cancel" forState:UIControlStateNormal];
+    [_shuffleAll setTitle:@"Cancel Shuffle" forState:UIControlStateNormal];
     _shuffleAll.accessibilityValue = @"Loading tracks";
     [self loadShufflePage:0 version:++_shuffleVersion];
 }
@@ -711,14 +729,17 @@ static NSString *ItemDuration(NSDictionary *item) {
             return;
         }
 
-        NSArray *tracks = controller->_shuffleTracks;
-        [controller cancelShuffle];
-        if (tracks.count) {
-            [controller->_player playShuffledTracks:tracks];
-            [controller updatePlayer];
-        } else {
+        if (!controller->_shuffleTracks.count) {
+            [controller cancelShuffle];
             ShowError(controller, @"No tracks to shuffle", @"Jellyfin returned no tracks in this library.");
+            return;
         }
+        [controller->_player prepareShuffledTracks:controller->_shuffleTracks startIf:^BOOL {
+            LibraryController *current = weakSelf;
+            if (!current || version != current->_shuffleVersion) return NO;
+            [current cancelShuffle];
+            return YES;
+        }];
     }];
 }
 
@@ -808,41 +829,63 @@ static NSString *ItemDuration(NSDictionary *item) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.tintColor = Accent();
-    [self openLogin];
+    JFClient *saved = [JFClient restoreSession];
+    if (saved) [self openLibrary:saved];
+    else [self openLoginWithExpiredNotice:NO];
     [self.window makeKeyAndVisible];
     return YES;
 }
 
-- (void)openLogin {
+- (void)setRootController:(UIViewController *)controller {
+    if (_navigation) {
+        [_navigation setViewControllers:@[controller] animated:NO];
+        return;
+    }
+    _navigation = [[UINavigationController alloc] initWithRootViewController:controller];
+    _navigation.navigationBar.barStyle = UIBarStyleBlack;
+    _navigation.navigationBar.barTintColor = Background();
+    _navigation.navigationBar.translucent = NO;
+    _navigation.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink()};
+    self.window.rootViewController = _navigation;
+}
+
+- (void)openLoginWithExpiredNotice:(BOOL)expired {
     [_player stop];
     _player = nil;
+    _client.onSessionExpired = nil;
+    _client = nil;
     LoginController *login = [[LoginController alloc] initWithStyle:UITableViewStyleGrouped];
+    login.showExpiredNotice = expired;
     __weak AppDelegate *weakSelf = self;
     login.onLogin = ^(JFClient *client) { [weakSelf openLibrary:client]; };
-    if (_navigation) {
-        [_navigation setViewControllers:@[login] animated:YES];
-    } else {
-        _navigation = [[UINavigationController alloc] initWithRootViewController:login];
-        _navigation.navigationBar.barStyle = UIBarStyleBlack;
-        _navigation.navigationBar.barTintColor = Background();
-        _navigation.navigationBar.translucent = NO;
-        _navigation.navigationBar.titleTextAttributes = @{NSForegroundColorAttributeName: Ink()};
-        self.window.rootViewController = _navigation;
+    [self setRootController:login];
+}
+
+- (void)signOut {
+    if (![JFClient clearSavedSession]) {
+        ShowError(_navigation.topViewController, @"Couldn’t sign out", @"The device’s Keychain couldn’t clear the saved session. Try again.");
+        return;
     }
-    _client = nil;
+    [self openLoginWithExpiredNotice:NO];
+}
+
+- (void)sessionExpired {
+    [JFClient clearSavedSession];
+    [self openLoginWithExpiredNotice:YES];
 }
 
 - (void)openLibrary:(JFClient *)client {
     _client = client;
     _player = [[LFMusicPlayer alloc] initWithClient:client];
     __weak AppDelegate *weakSelf = self;
+    _client.onSessionExpired = ^{ [weakSelf sessionExpired]; };
     _player.onChange = ^{ [weakSelf updateTrack]; };
     _player.onError = ^(NSString *error) { [weakSelf showPlaybackError:error]; };
 
     LibraryController *library = [[LibraryController alloc] initWithClient:client player:_player album:nil];
-    library.onSignOut = ^{ [weakSelf openLogin]; };
+    library.onSignOut = ^{ [weakSelf signOut]; };
     library.onShowPlayer = ^{ [weakSelf showPlayer]; };
-    [_navigation setViewControllers:@[library] animated:YES];
+    [self setRootController:library];
 }
 
 - (void)showPlayer {

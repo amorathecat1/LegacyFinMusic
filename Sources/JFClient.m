@@ -5,6 +5,7 @@
 #import "JFClient.h"
 #import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
+#import <Security/Security.h>
 
 static const NSUInteger JFPageSize = 100;
 
@@ -15,6 +16,12 @@ NSString *JFString(id value) {
 static NSError *JFError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"LegacyFinMusic.Jellyfin" code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+static NSDictionary *SessionKeychainQuery(void) {
+    return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+             (__bridge id)kSecAttrService: @"org.legacyfin.music.session",
+             (__bridge id)kSecAttrAccount: @"current"};
 }
 
 @interface JFRedirectPolicy : NSObject <NSURLSessionTaskDelegate>
@@ -61,6 +68,52 @@ static NSError *JFError(NSInteger code, NSString *message) {
         return nil;
     }
     return parts.URL;
+}
+
++ (instancetype)restoreSession {
+    NSMutableDictionary *query = [SessionKeychainQuery() mutableCopy];
+    query[(__bridge id)kSecReturnData] = @YES;
+    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    CFTypeRef result = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+    id data = CFBridgingRelease(result);
+    if (status != errSecSuccess || ![data isKindOfClass:[NSData class]]) return nil;
+
+    id decoded = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    NSDictionary *session = [decoded isKindOfClass:[NSDictionary class]] ? decoded : nil;
+    NSURL *server = [self serverURLFromText:JFString(session[@"server"])];
+    NSString *device = JFString(session[@"device"]);
+    NSString *user = JFString(session[@"user"]);
+    NSString *token = JFString(session[@"token"]);
+    if (!server || !device.length || !user.length || !token.length) return nil;
+    JFClient *client = [[self alloc] initWithServer:server deviceID:device];
+    client.userID = user;
+    client.token = token;
+    return client;
+}
+
+- (BOOL)saveSession {
+    if (!self.server || !self.deviceID.length || !self.userID.length || !self.token.length) return NO;
+    NSDictionary *session = @{@"server": self.server.absoluteString, @"device": self.deviceID,
+                              @"user": self.userID, @"token": self.token};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:session options:0 error:NULL];
+    if (!data) return NO;
+
+    NSDictionary *query = SessionKeychainQuery();
+    NSMutableDictionary *entry = [query mutableCopy];
+    entry[(__bridge id)kSecValueData] = data;
+    entry[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    OSStatus status = SecItemAdd((__bridge CFDictionaryRef)entry, NULL);
+    if (status == errSecDuplicateItem) {
+        NSDictionary *update = @{(__bridge id)kSecValueData: data};
+        status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+    }
+    return status == errSecSuccess;
+}
+
++ (BOOL)clearSavedSession {
+    OSStatus status = SecItemDelete((__bridge CFDictionaryRef)SessionKeychainQuery());
+    return status == errSecSuccess || status == errSecItemNotFound;
 }
 
 - (instancetype)initWithServer:(NSURL *)server deviceID:(NSString *)deviceID {
@@ -117,6 +170,7 @@ static NSError *JFError(NSInteger code, NSString *message) {
         request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     }
+    NSString *requestToken = self.token;
     [[[self session] dataTaskWithRequest:request
                       completionHandler:^(NSData *data, NSURLResponse *response, NSError *networkError) {
         NSError *error = networkError;
@@ -138,7 +192,13 @@ static NSError *JFError(NSInteger code, NSString *message) {
                 }
             }
         }
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error.code == 401 && requestToken.length && [self.token isEqualToString:requestToken] && self.onSessionExpired) {
+                self.token = nil;
+                self.onSessionExpired();
+            }
+            completion(result, error);
+        });
     }] resume];
 }
 

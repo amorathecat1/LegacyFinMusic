@@ -6,7 +6,7 @@ Browse cover art in the album grid or scroll through the track list. The mini-pl
 
 Use **Shuffle All** to shuffle the entire music library or **Shuffle Album** to shuffle one album. In **Now Playing**, Shuffle changes the queue without interrupting the current track. Repeat cycles through **Off**, **All**, and **One**.
 
-The app remembers the server address and username on the device. It keeps the password and access token out of persistent local storage. Sign in again after relaunching. HTTPS uses the device's certificate validation. An explicitly entered HTTP address is intended for a trusted local network.
+The app remembers the server address and username on the device. It stores the session token in the device’s Keychain so you stay signed in after reopening the app. Your password is never saved. Signing out clears the saved session from the device. HTTPS uses the device's certificate validation. An explicitly entered HTTP address is intended for a trusted local network.
 
 ## Build on GitHub
 

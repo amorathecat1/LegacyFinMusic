@@ -11,6 +11,20 @@
 
 static void *ItemStatusContext = &ItemStatusContext;
 
+static NSArray *ShuffledTracks(NSArray *tracks, NSUInteger fixedIndex) {
+    NSMutableArray *order = [tracks mutableCopy];
+    NSUInteger first = 0;
+    if (fixedIndex != NSNotFound) {
+        [order exchangeObjectAtIndex:0 withObjectAtIndex:fixedIndex];
+        first = 1;
+    }
+    for (NSUInteger end = order.count; end > first + 1; --end) {
+        NSUInteger other = first + arc4random_uniform((uint32_t)(end - first));
+        [order exchangeObjectAtIndex:end - 1 withObjectAtIndex:other];
+    }
+    return [order copy];
+}
+
 @interface LFMusicPlayer ()
 @property (nonatomic, strong) JFClient *client;
 @property (nonatomic, strong) AVPlayer *player;
@@ -138,11 +152,22 @@ static void *ItemStatusContext = &ItemStatusContext;
     [self loadTrack:YES];
 }
 
-- (void)playShuffledTracks:(NSArray *)tracks {
+- (void)prepareShuffledTracks:(NSArray *)tracks startIf:(BOOL (^)(void))startIf {
     if (!tracks.count) return;
-    self.shuffled = YES;
-    NSUInteger first = arc4random_uniform((uint32_t)tracks.count);
-    [self playTracks:tracks startingAt:first];
+    __weak LFMusicPlayer *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSArray *ordered = [tracks copy];
+        NSArray *shuffled = ShuffledTracks(ordered, NSNotFound);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LFMusicPlayer *player = weakSelf;
+            if (!player || !startIf()) return;
+            player.orderedQueue = ordered;
+            player.queue = shuffled;
+            player.shuffled = YES;
+            player.index = 0;
+            [player loadTrack:YES];
+        });
+    });
 }
 
 - (void)reorderQueueKeepingTrack:(NSDictionary *)track {
@@ -154,14 +179,7 @@ static void *ItemStatusContext = &ItemStatusContext;
         return;
     }
 
-    NSMutableArray *shuffled = [self.orderedQueue mutableCopy];
-    [shuffled exchangeObjectAtIndex:0 withObjectAtIndex:orderedIndex];
-    // Keep the selected track playing and shuffle every other track exactly once.
-    for (NSUInteger end = shuffled.count; end > 2; --end) {
-        NSUInteger other = 1 + arc4random_uniform((uint32_t)(end - 1));
-        [shuffled exchangeObjectAtIndex:end - 1 withObjectAtIndex:other];
-    }
-    self.queue = shuffled;
+    self.queue = ShuffledTracks(self.orderedQueue, orderedIndex);
     self.index = 0;
 }
 

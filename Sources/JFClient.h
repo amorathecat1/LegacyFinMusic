@@ -9,6 +9,10 @@ typedef void (^JFItemsCompletion)(NSArray *items, BOOL hasMore, NSError *error);
 @class UIImage;
 
 @interface JFClient : NSObject
+@property (nonatomic, copy) void (^onSessionExpired)(void);
++ (instancetype)restoreSession;
++ (BOOL)clearSavedSession;
+- (BOOL)saveSession;
 + (NSURL *)serverURLFromText:(NSString *)text;
 - (instancetype)initWithServer:(NSURL *)server deviceID:(NSString *)deviceID;
 - (void)signInAs:(NSString *)username password:(NSString *)password completion:(void (^)(NSError *error))completion;

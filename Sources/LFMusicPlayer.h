@@ -27,7 +27,7 @@ typedef NS_ENUM(NSUInteger, LFRepeatMode) {
 
 - (instancetype)initWithClient:(JFClient *)client;
 - (void)playTracks:(NSArray *)tracks startingAt:(NSUInteger)index;
-- (void)playShuffledTracks:(NSArray *)tracks;
+- (void)prepareShuffledTracks:(NSArray *)tracks startIf:(BOOL (^)(void))startIf;
 - (void)toggleShuffle;
 - (void)cycleRepeat;
 - (void)toggle;
