@@ -172,6 +172,7 @@ static NSError *JFError(NSInteger code, NSString *message) {
         [NSURLQueryItem queryItemWithName:@"sortBy" value:sort],
         [NSURLQueryItem queryItemWithName:@"sortOrder" value:@"Ascending"],
         [NSURLQueryItem queryItemWithName:@"enableImages" value:@"true"],
+        [NSURLQueryItem queryItemWithName:@"enableTotalRecordCount" value:@"true"],
         [NSURLQueryItem queryItemWithName:@"imageTypeLimit" value:@"1"],
         [NSURLQueryItem queryItemWithName:@"enableImageTypes" value:@"Primary"],
         [NSURLQueryItem queryItemWithName:@"enableUserData" value:@"false"],

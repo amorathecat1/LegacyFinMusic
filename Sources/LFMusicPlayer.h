@@ -6,11 +6,19 @@
 
 @class JFClient;
 
+typedef NS_ENUM(NSUInteger, LFRepeatMode) {
+    LFRepeatOff,
+    LFRepeatAll,
+    LFRepeatOne
+};
+
 @interface LFMusicPlayer : NSObject
 @property (nonatomic, copy) void (^onChange)(void);
 @property (nonatomic, copy) void (^onError)(NSString *message);
 @property (nonatomic, readonly) NSDictionary *track;
 @property (nonatomic, readonly) BOOL playing;
+@property (nonatomic, readonly, getter=isShuffled) BOOL shuffled;
+@property (nonatomic, readonly) LFRepeatMode repeatMode;
 @property (nonatomic, readonly) BOOL hasPrevious;
 @property (nonatomic, readonly) BOOL hasNext;
 @property (nonatomic, readonly) double elapsed;
@@ -19,6 +27,9 @@
 
 - (instancetype)initWithClient:(JFClient *)client;
 - (void)playTracks:(NSArray *)tracks startingAt:(NSUInteger)index;
+- (void)playShuffledTracks:(NSArray *)tracks;
+- (void)toggleShuffle;
+- (void)cycleRepeat;
 - (void)toggle;
 - (void)previous;
 - (void)next;

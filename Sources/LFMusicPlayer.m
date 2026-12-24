@@ -7,13 +7,17 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <math.h>
+#import <stdlib.h>
 
 static void *ItemStatusContext = &ItemStatusContext;
 
 @interface LFMusicPlayer ()
 @property (nonatomic, strong) JFClient *client;
 @property (nonatomic, strong) AVPlayer *player;
+@property (nonatomic, copy) NSArray *orderedQueue;
 @property (nonatomic, copy) NSArray *queue;
+@property (nonatomic, readwrite, getter=isShuffled) BOOL shuffled;
+@property (nonatomic, readwrite) LFRepeatMode repeatMode;
 @property (nonatomic) NSUInteger index;
 @property (nonatomic) BOOL requestedPlayback;
 @property (nonatomic) BOOL retrying;
@@ -30,6 +34,7 @@ static void *ItemStatusContext = &ItemStatusContext;
         _client = client;
         _player = [AVPlayer new];
         _queue = @[];
+        _orderedQueue = @[];
         __weak LFMusicPlayer *weakSelf = self;
         _timer = [_player addPeriodicTimeObserverForInterval:CMTimeMake(1, 2) queue:dispatch_get_main_queue()
                                                  usingBlock:^(CMTime time) {
@@ -92,8 +97,13 @@ static void *ItemStatusContext = &ItemStatusContext;
 }
 
 - (BOOL)playing { return self.requestedPlayback; }
-- (BOOL)hasPrevious { return self.track && self.index > 0; }
-- (BOOL)hasNext { return self.index + 1 < self.queue.count; }
+- (BOOL)hasPrevious {
+    return self.track && (self.index > 0 || (self.repeatMode == LFRepeatAll && self.queue.count > 1));
+}
+
+- (BOOL)hasNext {
+    return self.track && (self.index + 1 < self.queue.count || self.repeatMode == LFRepeatAll);
+}
 
 - (double)elapsed {
     double seconds = CMTimeGetSeconds(self.player.currentTime);
@@ -123,9 +133,49 @@ static void *ItemStatusContext = &ItemStatusContext;
 
 - (void)playTracks:(NSArray *)tracks startingAt:(NSUInteger)index {
     if (index >= tracks.count) return;
-    self.queue = tracks;
-    self.index = index;
+    self.orderedQueue = tracks;
+    [self reorderQueueKeepingTrack:tracks[index]];
     [self loadTrack:YES];
+}
+
+- (void)playShuffledTracks:(NSArray *)tracks {
+    if (!tracks.count) return;
+    self.shuffled = YES;
+    NSUInteger first = arc4random_uniform((uint32_t)tracks.count);
+    [self playTracks:tracks startingAt:first];
+}
+
+- (void)reorderQueueKeepingTrack:(NSDictionary *)track {
+    NSUInteger orderedIndex = [self.orderedQueue indexOfObjectIdenticalTo:track];
+    if (orderedIndex == NSNotFound) return;
+    if (!self.shuffled) {
+        self.queue = self.orderedQueue;
+        self.index = orderedIndex;
+        return;
+    }
+
+    NSMutableArray *shuffled = [self.orderedQueue mutableCopy];
+    [shuffled exchangeObjectAtIndex:0 withObjectAtIndex:orderedIndex];
+    // Keep the selected track playing and shuffle every other track exactly once.
+    for (NSUInteger end = shuffled.count; end > 2; --end) {
+        NSUInteger other = 1 + arc4random_uniform((uint32_t)(end - 1));
+        [shuffled exchangeObjectAtIndex:end - 1 withObjectAtIndex:other];
+    }
+    self.queue = shuffled;
+    self.index = 0;
+}
+
+- (void)toggleShuffle {
+    NSDictionary *track = self.track;
+    if (!track) return;
+    self.shuffled = !self.shuffled;
+    [self reorderQueueKeepingTrack:track];
+    [self publish];
+}
+
+- (void)cycleRepeat {
+    self.repeatMode = (self.repeatMode + 1) % (LFRepeatOne + 1);
+    [self publish];
 }
 
 - (void)loadTrack:(BOOL)play {
@@ -180,14 +230,14 @@ static void *ItemStatusContext = &ItemStatusContext;
     if (self.elapsed > 3 && self.canSeek) {
         [self seekTo:0];
     } else if (self.hasPrevious) {
-        self.index--;
+        self.index = self.index > 0 ? self.index - 1 : self.queue.count - 1;
         [self loadTrack:self.playing];
     }
 }
 
 - (void)next {
     if (self.hasNext) {
-        self.index++;
+        self.index = (self.index + 1) % self.queue.count;
         [self loadTrack:self.playing];
     }
 }
@@ -197,6 +247,7 @@ static void *ItemStatusContext = &ItemStatusContext;
     self.requestedPlayback = NO;
     self.resumeAfterInterruption = NO;
     self.queue = @[];
+    self.orderedQueue = @[];
     self.index = 0;
     [self replaceItem:nil];
     [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
@@ -206,8 +257,10 @@ static void *ItemStatusContext = &ItemStatusContext;
 - (void)finished:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (notification.object != self.player.currentItem) return;
-        if (self.hasNext) {
-            self.index++;
+        if (self.repeatMode == LFRepeatOne) {
+            [self loadTrack:YES];
+        } else if (self.hasNext) {
+            self.index = (self.index + 1) % self.queue.count;
             [self loadTrack:YES];
         } else {
             [self stop];

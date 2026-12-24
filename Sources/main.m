@@ -346,6 +346,8 @@ static NSString *ItemDuration(NSDictionary *item) {
     UIButton *_previous;
     UIButton *_toggle;
     UIButton *_next;
+    UIButton *_shuffle;
+    UIButton *_repeat;
 }
 
 - (instancetype)initWithPlayer:(LFMusicPlayer *)player client:(JFClient *)client {
@@ -387,8 +389,11 @@ static NSString *ItemDuration(NSDictionary *item) {
     _toggle.layer.cornerRadius = 15;
     [_toggle setTitleColor:Background() forState:UIControlStateNormal];
     _previous.titleLabel.font = _next.titleLabel.font = [UIFont boldSystemFontOfSize:27];
+    _shuffle = Action(@"Shuffle Off", _player, @selector(toggleShuffle));
+    _repeat = Action(@"Repeat Off", _player, @selector(cycleRepeat));
+    _shuffle.layer.cornerRadius = _repeat.layer.cornerRadius = 10;
 
-    for (UIView *view in @[_art, _titleLabel, _artist, _album, _elapsed, _duration, _seek, _previous, _toggle, _next]) {
+    for (UIView *view in @[_art, _titleLabel, _artist, _album, _elapsed, _duration, _seek, _previous, _toggle, _next, _shuffle, _repeat]) {
         [self.view addSubview:view];
     }
     [self updateTrack];
@@ -398,13 +403,13 @@ static NSString *ItemDuration(NSDictionary *item) {
     [super viewDidLayoutSubviews];
     CGFloat w = CGRectGetWidth(self.view.bounds);
     CGFloat h = CGRectGetHeight(self.view.bounds);
-    BOOL side = w > 520 && w > h;
+    BOOL side = w >= 440 && w > h;
     CGFloat controlWidth = MIN(side ? w * 0.48 - 28 : w - 40, 380);
-    CGFloat artSize = MAX(72, MIN(side ? MIN(w * 0.44, h - 20) : MIN(w - 40, h - 204), 460));
+    CGFloat artSize = MAX(72, MIN(side ? MIN(w * 0.44, h - 20) : MIN(w - 40, h - 232), 460));
     CGFloat artX = side ? (w * 0.5 - artSize) / 2 : (w - artSize) / 2;
-    CGFloat artY = side ? (h - artSize) / 2 : MAX(7, (h - artSize - 181) / 2);
+    CGFloat artY = side ? (h - artSize) / 2 : MAX(7, (h - artSize - 226) / 2);
     CGFloat x = side ? w * 0.5 + (w * 0.5 - controlWidth) / 2 : (w - controlWidth) / 2;
-    CGFloat y = side ? MAX(4, (h - 168) / 2) : artY + artSize + 10;
+    CGFloat y = side ? MAX(4, (h - 211) / 2) : artY + artSize + 10;
     _art.frame = CGRectMake(artX, artY, artSize, artSize);
     _titleLabel.frame = CGRectMake(x, y, controlWidth, 30);
     _artist.frame = CGRectMake(x, y + 32, controlWidth, 21);
@@ -416,6 +421,8 @@ static NSString *ItemDuration(NSDictionary *item) {
     _previous.frame = CGRectMake(center - 107, y + 122, 58, 44);
     _toggle.frame = CGRectMake(center - 44, y + 122, 88, 44);
     _next.frame = CGRectMake(center + 49, y + 122, 58, 44);
+    _shuffle.frame = CGRectMake(center - 104, y + 170, 98, 44);
+    _repeat.frame = CGRectMake(center + 6, y + 170, 98, 44);
 }
 
 - (void)seek:(UISlider *)slider { [_player seekTo:slider.value]; }
@@ -431,6 +438,12 @@ static NSString *ItemDuration(NSDictionary *item) {
     _toggle.enabled = track != nil;
     _previous.enabled = _player.hasPrevious || (_player.canSeek && _player.elapsed > 3);
     _next.enabled = _player.hasNext;
+    _shuffle.enabled = _repeat.enabled = track != nil;
+    [_shuffle setTitle:_player.shuffled ? @"Shuffle On" : @"Shuffle Off" forState:UIControlStateNormal];
+    NSArray *repeatTitles = @[@"Repeat Off", @"Repeat All", @"Repeat One"];
+    [_repeat setTitle:repeatTitles[_player.repeatMode] forState:UIControlStateNormal];
+    _shuffle.backgroundColor = _player.shuffled ? Border() : [UIColor clearColor];
+    _repeat.backgroundColor = _player.repeatMode != LFRepeatOff ? Border() : [UIColor clearColor];
     _seek.enabled = _player.canSeek;
     if (!_seek.tracking) {
         _seek.maximumValue = MAX(1, _player.duration);
@@ -470,6 +483,10 @@ static NSString *ItemDuration(NSDictionary *item) {
     BOOL _hasMore;
     BOOL _loading;
     NSUInteger _requestVersion;
+    UIButton *_shuffleAll;
+    NSMutableArray *_shuffleTracks;
+    NSMutableSet *_shuffleIDs;
+    NSUInteger _shuffleVersion;
 }
 
 - (instancetype)initWithClient:(JFClient *)client player:(LFMusicPlayer *)player album:(NSDictionary *)album {
@@ -498,6 +515,10 @@ static NSString *ItemDuration(NSDictionary *item) {
     _summary = Label(14, NO, Muted());
     [self.view addSubview:_heading];
     [self.view addSubview:_summary];
+    _shuffleAll = Action(_album ? @"Shuffle Album" : @"Shuffle All", self, @selector(shuffleAll));
+    _shuffleAll.backgroundColor = Surface();
+    _shuffleAll.layer.cornerRadius = 10;
+    [self.view addSubview:_shuffleAll];
     if (_album) {
         _albumArt = [LFArtworkView new];
         [_albumArt showItem:_album client:_client size:384];
@@ -551,6 +572,11 @@ static NSString *ItemDuration(NSDictionary *item) {
     [self updatePlayer];
 }
 
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self cancelShuffle];
+}
+
 - (BOOL)showingAlbums { return !_album && _categories.selectedSegmentIndex == 0; }
 - (void)showPlayer { if (self.onShowPlayer) self.onShowPlayer(); }
 - (void)signOut { if (self.onSignOut) self.onSignOut(); }
@@ -575,8 +601,12 @@ static NSString *ItemDuration(NSDictionary *item) {
     if (panel) _panel.view.frame = CGRectMake(width - panelWidth - 14, 12, panelWidth, MAX(0, height - 24));
     _albumArt.frame = CGRectMake(pad, 12, 76, 76);
     CGFloat titleX = _album ? pad + 90 : pad;
-    _heading.frame = CGRectMake(titleX, _album ? 18 : 4, lane - pad - titleX, 37);
-    _summary.frame = CGRectMake(titleX, _album ? 58 : 41, lane - pad - titleX, 20);
+    CGFloat buttonWidth = _album ? 112 : 100;
+    _shuffleAll.frame = CGRectMake(lane - pad - buttonWidth, _album ? 45 : 0, buttonWidth, 44);
+    CGFloat reserved = _album ? 0 : buttonWidth + 10;
+    _heading.frame = CGRectMake(titleX, _album ? 12 : 4, MAX(0, lane - pad - titleX - reserved), 37);
+    CGFloat summaryReserve = _album ? buttonWidth + 8 : 0;
+    _summary.frame = CGRectMake(titleX, _album ? 58 : 41, MAX(0, lane - pad - titleX - summaryReserve), 20);
     _categories.frame = CGRectMake(MAX(pad, lane - pad - 184), 48, MIN(184, usable), 35);
     if (!_album && width < 420) {
         _categories.frame = CGRectMake(pad, 47, usable, 35);
@@ -621,6 +651,75 @@ static NSString *ItemDuration(NSDictionary *item) {
     [self addChildViewController:_panel];
     [self.view addSubview:_panel.view];
     [_panel didMoveToParentViewController:self];
+}
+
+- (void)shuffleAll {
+    if (_shuffleTracks) {
+        [self cancelShuffle];
+        return;
+    }
+    _shuffleTracks = [NSMutableArray new];
+    _shuffleIDs = [NSMutableSet new];
+    [_shuffleAll setTitle:@"Cancel" forState:UIControlStateNormal];
+    _shuffleAll.accessibilityValue = @"Loading tracks";
+    [self loadShufflePage:0 version:++_shuffleVersion];
+}
+
+- (void)cancelShuffle {
+    if (!_shuffleTracks) return;
+    ++_shuffleVersion;
+    _shuffleTracks = nil;
+    _shuffleIDs = nil;
+    [_shuffleAll setTitle:_album ? @"Shuffle Album" : @"Shuffle All" forState:UIControlStateNormal];
+    _shuffleAll.accessibilityValue = nil;
+}
+
+- (void)loadShufflePage:(NSUInteger)offset version:(NSUInteger)version {
+    __weak LibraryController *weakSelf = self;
+    [_client loadItemsOfType:@"Audio" parent:JFString(_album[@"Id"]) offset:offset
+        completion:^(NSArray *items, BOOL hasMore, NSError *error) {
+        LibraryController *controller = weakSelf;
+        if (!controller || version != controller->_shuffleVersion) return;
+        if (error) {
+            [controller cancelShuffle];
+            ShowError(controller, @"Couldn’t shuffle", error.localizedDescription);
+            return;
+        }
+
+        NSArray *keys = @[@"Id", @"Name", @"RunTimeTicks", @"Artists", @"AlbumArtist",
+                          @"Album", @"AlbumId", @"AlbumPrimaryImageTag", @"ImageTags", @"Container"];
+        for (NSDictionary *item in items) {
+            NSString *itemID = [JFString(item[@"Id"]) lowercaseString];
+            if (!itemID.length || [controller->_shuffleIDs containsObject:itemID]) continue;
+            [controller->_shuffleIDs addObject:itemID];
+
+            // Retain only the metadata playback and Now Playing need for large libraries.
+            NSMutableDictionary *track = [NSMutableDictionary dictionaryWithCapacity:keys.count + 1];
+            for (NSString *key in keys) track[key] = item[key];
+            NSArray *sources = [item[@"MediaSources"] isKindOfClass:[NSArray class]] ? item[@"MediaSources"] : nil;
+            if ([sources.firstObject isKindOfClass:[NSDictionary class]]) {
+                NSDictionary *source = sources.firstObject;
+                NSMutableDictionary *first = [NSMutableDictionary new];
+                first[@"Id"] = source[@"Id"];
+                first[@"Container"] = source[@"Container"];
+                track[@"MediaSources"] = @[first];
+            }
+            [controller->_shuffleTracks addObject:track];
+        }
+        if (hasMore && items.count) {
+            [controller loadShufflePage:offset + items.count version:version];
+            return;
+        }
+
+        NSArray *tracks = controller->_shuffleTracks;
+        [controller cancelShuffle];
+        if (tracks.count) {
+            [controller->_player playShuffledTracks:tracks];
+            [controller updatePlayer];
+        } else {
+            ShowError(controller, @"No tracks to shuffle", @"Jellyfin returned no tracks in this library.");
+        }
+    }];
 }
 
 - (void)reloadLibrary {
@@ -689,6 +788,7 @@ static NSString *ItemDuration(NSDictionary *item) {
         [self.navigationController pushViewController:album animated:YES];
         return;
     }
+    [self cancelShuffle];
     [_player playTracks:_items startingAt:indexPath.item];
     [self updatePlayer];
 }
